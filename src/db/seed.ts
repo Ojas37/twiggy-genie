@@ -1,7 +1,7 @@
 import "dotenv/config";
 import bcrypt from "bcryptjs";
 import { eq, sql } from "drizzle-orm";
-import { db, pgClient } from "./index";
+import { closeDb, db } from "./index";
 import { dishes, profiles, restaurants, users } from "./schema";
 import { computeCityCentroids, loadSeedData } from "../lib/seed-data";
 import type { Diet } from "../lib/guardrails";
@@ -181,5 +181,5 @@ seed()
     process.exitCode = 1;
   })
   .finally(async () => {
-    await pgClient.end();
+    await closeDb();
   });
