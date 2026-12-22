@@ -153,6 +153,7 @@ export async function POST(req: NextRequest) {
   }
 
   const modelName = process.env.LLM_MODEL || "openai/gpt-oss-120b";
+  const fallbackModelName = process.env.LLM_FALLBACK_MODEL || "qwen/qwen3.8-27b";
   const latestUserMessage = parsed.data.message;
 
   const chat = await getOrCreateChat(user.userId, parsed.data.chat_id);
@@ -501,17 +502,33 @@ Current signed-in user context (authoritative; enforced in code):
       };
 
       try {
-        const result = streamText({
-          model: groq(modelName),
-          system: systemContext,
-          messages: priorMessages,
-          tools,
-          stopWhen: stepCountIs(8),
-        });
+        const tryModel = async (targetModel: string) => {
+          const result = streamText({
+            model: groq(targetModel),
+            system: systemContext,
+            messages: priorMessages,
+            tools,
+            stopWhen: stepCountIs(8),
+          });
+          for await (const delta of result.textStream) {
+            assistantText += delta;
+            emit({ type: "text", delta });
+          }
+        };
 
-        for await (const delta of result.textStream) {
-          assistantText += delta;
-          emit({ type: "text", delta });
+        try {
+          await tryModel(modelName);
+        } catch (primaryErr) {
+          const msg =
+            primaryErr instanceof Error ? primaryErr.message : String(primaryErr);
+          const shouldFallback =
+            !assistantText.trim() &&
+            fallbackModelName !== modelName &&
+            /429|rate.?limit|<\|channel\|>|tool call validation|tokens per minute/i.test(
+              msg
+            );
+          if (!shouldFallback) throw primaryErr;
+          await tryModel(fallbackModelName);
         }
 
         if (!assistantText.trim()) {
