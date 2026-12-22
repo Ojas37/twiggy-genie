@@ -4,11 +4,13 @@ import * as schema from "./schema";
 
 type AppDb = PostgresJsDatabase<typeof schema>;
 
-let cachedClient: Sql | null = null;
-let cachedDb: AppDb | null = null;
+const globalForDb = globalThis as unknown as {
+  __twiggyPgClient?: Sql;
+  __twiggyDb?: AppDb;
+};
 
 export function getDb(): AppDb {
-  if (cachedDb) return cachedDb;
+  if (globalForDb.__twiggyDb) return globalForDb.__twiggyDb;
 
   const connectionString = process.env.DATABASE_URL;
   if (!connectionString) {
@@ -16,9 +18,19 @@ export function getDb(): AppDb {
   }
 
   // prepare: false is required for Supabase Transaction Pooler (PgBouncer port 6543).
-  cachedClient = postgres(connectionString, { prepare: false });
-  cachedDb = drizzle(cachedClient, { schema });
-  return cachedDb;
+  // Bounded pool + short idle_timeout prevents ECONNRESET / pool exhaustion under bursts.
+  const client = postgres(connectionString, {
+    prepare: false,
+    max: 5,
+    idle_timeout: 20,
+    max_lifetime: 300,
+    connect_timeout: 15,
+  });
+  const instance = drizzle(client, { schema });
+
+  globalForDb.__twiggyPgClient = client;
+  globalForDb.__twiggyDb = instance;
+  return instance;
 }
 
 // Lazy proxy so Next.js build never fails when DATABASE_URL is absent at build time.
@@ -31,10 +43,10 @@ export const db: AppDb = new Proxy({} as AppDb, {
 });
 
 export async function closeDb(): Promise<void> {
-  if (cachedClient) {
-    const client = cachedClient;
-    cachedClient = null;
-    cachedDb = null;
+  if (globalForDb.__twiggyPgClient) {
+    const client = globalForDb.__twiggyPgClient;
+    globalForDb.__twiggyPgClient = undefined;
+    globalForDb.__twiggyDb = undefined;
     await client.end();
   }
 }

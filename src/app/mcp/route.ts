@@ -6,6 +6,17 @@ import { createMcpServer } from "@/lib/mcp-server";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
+function isTransientDbError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err);
+  const causeMsg =
+    err && typeof err === "object" && "cause" in err && err.cause instanceof Error
+      ? err.cause.message
+      : "";
+  return /CONNECTION_CLOSED|ECONNRESET|ETIMEDOUT|socket hang up/i.test(
+    `${msg} ${causeMsg}`
+  );
+}
+
 export async function POST(req: Request) {
   if (!isAllowedOrigin(req)) {
     return NextResponse.json(
@@ -14,7 +25,27 @@ export async function POST(req: Request) {
     );
   }
 
-  const user = await authenticateBearerToken(req);
+  let user;
+  try {
+    user = await authenticateBearerToken(req);
+  } catch (err) {
+    if (isTransientDbError(err)) {
+      try {
+        user = await authenticateBearerToken(req);
+      } catch {
+        return NextResponse.json(
+          { error: "Service temporarily unavailable. Please retry." },
+          { status: 503 }
+        );
+      }
+    } else {
+      return NextResponse.json(
+        { error: "Authentication service error." },
+        { status: 503 }
+      );
+    }
+  }
+
   if (!user) {
     return NextResponse.json(
       { error: "Unauthorized: valid Bearer token required." },
@@ -31,6 +62,19 @@ export async function POST(req: Request) {
   try {
     await server.connect(transport);
     return await transport.handleRequest(req);
+  } catch (err) {
+    console.error(
+      JSON.stringify({
+        type: "mcp_request_error",
+        ts: new Date().toISOString(),
+        user_id: user.userId,
+        error: err instanceof Error ? err.message : String(err),
+      })
+    );
+    return NextResponse.json(
+      { error: "Temporary server error while handling MCP request." },
+      { status: 503 }
+    );
   } finally {
     await transport.close().catch(() => {});
     await server.close().catch(() => {});

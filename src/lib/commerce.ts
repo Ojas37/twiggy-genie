@@ -995,6 +995,28 @@ export async function placeOrder(
 
   const enforceHours = getEnforceHours();
 
+  // Fast idempotent replay check outside the write transaction to reduce lock contention.
+  const [existingConf] = await db
+    .select({ id: confirmations.id, usedAt: confirmations.usedAt })
+    .from(confirmations)
+    .where(
+      and(
+        eq(confirmations.id, confirmationId),
+        eq(confirmations.userId, user.userId)
+      )
+    )
+    .limit(1);
+  if (!existingConf) {
+    throw new CommerceError(
+      "CONFIRMATION_REQUIRED",
+      "Confirmation ID is invalid or does not belong to this user."
+    );
+  }
+  if (existingConf.usedAt) {
+    const replay = await formatOrderReplay(db, user.userId, confirmationId);
+    if (replay) return replay;
+  }
+
   return db.transaction(async (tx) => {
     const confRows = await tx
       .select()
