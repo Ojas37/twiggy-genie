@@ -11,6 +11,7 @@ import {
   setSessionCookie,
 } from "@/lib/auth";
 import { DIET_VALUES } from "@/lib/guardrails";
+import { sendVerificationEmail } from "@/lib/email";
 import { checkRateLimit } from "@/lib/rate-limit";
 
 const signupSchema = z.object({
@@ -108,6 +109,9 @@ export async function POST(req: NextRequest) {
     },
     { status: 201 }
   );
+  if (user.email) {
+    void sendVerificationEmail(user.id, user.email).catch(() => {});
+  }
   setSessionCookie(res, user.id);
   return res;
 }

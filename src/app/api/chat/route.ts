@@ -24,6 +24,7 @@ import {
   type AuthenticatedUser,
 } from "@/lib/commerce";
 import { CommerceError } from "@/lib/commerce-math";
+import { sendOrderConfirmationEmail } from "@/lib/email";
 import { GENIE_SYSTEM_PROMPT } from "@/lib/genie-prompt";
 import { logToolCall } from "@/lib/logger";
 import { checkRateLimit } from "@/lib/rate-limit";
@@ -89,6 +90,10 @@ function extractPendingPreview(
   return null;
 }
 
+function stripNulls<T extends Record<string, unknown>>(obj: T): Record<string, unknown> {
+  return Object.fromEntries(Object.entries(obj).filter(([, v]) => v !== null && v !== undefined));
+}
+
 function friendlyLlmError(err: unknown): string {
   const msg = err instanceof Error ? err.message : String(err);
   if (/429|rate.?limit/i.test(msg)) {
@@ -147,7 +152,7 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  const modelName = process.env.LLM_MODEL || "llama-3.3-70b-versatile";
+  const modelName = process.env.LLM_MODEL || "openai/gpt-oss-120b";
   const latestUserMessage = parsed.data.message;
 
   const chat = await getOrCreateChat(user.userId, parsed.data.chat_id);
@@ -287,27 +292,34 @@ Current signed-in user context (authoritative; enforced in code):
           description:
             "Search restaurants and safe matching dishes in the user's city. Respects diet, allergens, and closed-restaurant rules.",
           inputSchema: z.object({
-            query: z.string().max(100).optional(),
-            cuisine: z.string().max(60).optional(),
-            max_price: z.number().int().positive().optional(),
-            min_rating: z.number().min(0).max(5).optional(),
-            max_eta_minutes: z.number().int().positive().optional(),
-            min_spice: z.number().int().min(0).max(5).optional(),
-            max_spice: z.number().int().min(0).max(5).optional(),
-            exclude_allergens: z.array(z.string().min(1).max(40)).max(20).optional(),
+            query: z.string().max(100).nullish(),
+            cuisine: z.string().max(60).nullish(),
+            max_price: z.number().int().positive().nullish(),
+            min_rating: z.number().min(0).max(5).nullish(),
+            max_eta_minutes: z.number().int().positive().nullish(),
+            min_spice: z.number().int().min(0).max(5).nullish(),
+            max_spice: z.number().int().min(0).max(5).nullish(),
+            exclude_allergens: z.array(z.string().min(1).max(40)).max(20).nullish(),
           }),
           execute: async (args) =>
-            execTool("search_restaurants", args, () => searchRestaurants(user, args)),
+            execTool("search_restaurants", args, () =>
+              searchRestaurants(user, stripNulls(args))
+            ),
         }),
         get_menu: tool({
           description:
             "Get a restaurant's menu with dish_id, price, spice (0-5), allergens, ETA, and allowed/blocked reasons.",
           inputSchema: z.object({
             restaurant_id: z.string().min(1).max(32),
-            exclude_allergens: z.array(z.string().min(1).max(40)).max(20).optional(),
+            exclude_allergens: z.array(z.string().min(1).max(40)).max(20).nullish(),
           }),
           execute: async (args) =>
-            execTool("get_menu", args, () => getMenu(user, args)),
+            execTool("get_menu", args, () =>
+              getMenu(user, {
+                restaurant_id: args.restaurant_id,
+                exclude_allergens: args.exclude_allergens ?? undefined,
+              })
+            ),
         }),
         add_to_cart: tool({
           description:
@@ -315,35 +327,59 @@ Current signed-in user context (authoritative; enforced in code):
           inputSchema: z.object({
             dish_id: z.string().min(1).max(32),
             quantity: z.number().int().min(1).max(100),
-            exclude_allergens: z.array(z.string().min(1).max(40)).max(20).optional(),
-            max_total: z.number().int().positive().optional(),
-            replace_cart: z.boolean().optional(),
+            exclude_allergens: z.array(z.string().min(1).max(40)).max(20).nullish(),
+            max_total: z.number().int().positive().nullish(),
+            replace_cart: z.boolean().nullish(),
           }),
           execute: async (args) =>
-            execTool("add_to_cart", args, () => addToCart(user, args), {
-              onSuccess: async (cart) => {
-                pendingPreview = null;
-                emit({ type: "cart", cart });
-              },
-            }),
+            execTool(
+              "add_to_cart",
+              args,
+              () =>
+                addToCart(user, {
+                  dish_id: args.dish_id,
+                  quantity: args.quantity,
+                  exclude_allergens: args.exclude_allergens ?? undefined,
+                  max_total: args.max_total ?? undefined,
+                  replace_cart: args.replace_cart ?? undefined,
+                }),
+              {
+                onSuccess: async (cart) => {
+                  pendingPreview = null;
+                  emit({ type: "cart", cart });
+                },
+              }
+            ),
         }),
         update_cart_item: tool({
           description:
             "Update quantity (0 removes) or swap a dish using replace_with_dish_id. Voids any previous preview confirmation.",
           inputSchema: z.object({
             dish_id: z.string().min(1).max(32),
-            quantity: z.number().int().min(0).max(100).optional(),
-            replace_with_dish_id: z.string().min(1).max(32).optional(),
-            exclude_allergens: z.array(z.string().min(1).max(40)).max(20).optional(),
-            max_total: z.number().int().positive().optional(),
+            quantity: z.number().int().min(0).max(100).nullish(),
+            replace_with_dish_id: z.string().min(1).max(32).nullish(),
+            exclude_allergens: z.array(z.string().min(1).max(40)).max(20).nullish(),
+            max_total: z.number().int().positive().nullish(),
           }),
           execute: async (args) =>
-            execTool("update_cart_item", args, () => updateCartItem(user, args), {
-              onSuccess: async (cart) => {
-                pendingPreview = null;
-                emit({ type: "cart", cart });
-              },
-            }),
+            execTool(
+              "update_cart_item",
+              args,
+              () =>
+                updateCartItem(user, {
+                  dish_id: args.dish_id,
+                  quantity: args.quantity ?? undefined,
+                  replace_with_dish_id: args.replace_with_dish_id ?? undefined,
+                  exclude_allergens: args.exclude_allergens ?? undefined,
+                  max_total: args.max_total ?? undefined,
+                }),
+              {
+                onSuccess: async (cart) => {
+                  pendingPreview = null;
+                  emit({ type: "cart", cart });
+                },
+              }
+            ),
         }),
         view_cart: tool({
           description: "View current cart items, total, ETA, limits, and warnings.",
@@ -391,11 +427,15 @@ Current signed-in user context (authoritative; enforced in code):
                   pendingPreview = decision.nextPendingPreview;
                   throw new CommerceError(decision.code, decision.reason, 400);
                 }
-                return placeOrder(user, {
+                const result = await placeOrder(user, {
                   confirmation_id: args.confirmation_id,
                   confirm_high_value:
                     decision.confirmHighValue || args.confirm_high_value,
                 });
+                if (result.email_status === "pending" && !result.idempotent_replay) {
+                  void sendOrderConfirmationEmail(result.order_id).catch(() => {});
+                }
+                return result;
               },
               {
                 onSuccess: async (order) => {

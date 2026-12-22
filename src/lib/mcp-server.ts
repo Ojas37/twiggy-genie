@@ -17,6 +17,7 @@ import {
   type AuthenticatedUser,
 } from "./commerce";
 import { CommerceError } from "./commerce-math";
+import { sendOrderConfirmationEmail } from "./email";
 import { logToolCall } from "./logger";
 
 function okResult(data: unknown) {
@@ -172,7 +173,18 @@ export function createMcpServer(
       },
     },
     async (args) =>
-      runTool(user, "place_order", () => placeOrder(user, args), source)
+      runTool(
+        user,
+        "place_order",
+        async () => {
+          const result = await placeOrder(user, args);
+          if (result.email_status === "pending" && !result.idempotent_replay) {
+            void sendOrderConfirmationEmail(result.order_id).catch(() => {});
+          }
+          return result;
+        },
+        source
+      )
   );
 
   server.registerTool(

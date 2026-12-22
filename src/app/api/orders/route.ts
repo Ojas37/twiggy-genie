@@ -3,6 +3,7 @@ import { z } from "zod";
 import { getSessionUser, isAllowedOrigin } from "@/lib/auth";
 import { getOrderHistory, placeOrder } from "@/lib/commerce";
 import { CommerceError } from "@/lib/commerce-math";
+import { sendOrderConfirmationEmail } from "@/lib/email";
 
 const placeOrderSchema = z.object({
   confirmation_id: z.string().min(1).max(128),
@@ -57,6 +58,9 @@ export async function POST(req: NextRequest) {
 
   try {
     const result = await placeOrder(user, parsed.data);
+    if (result.email_status === "pending" && !result.idempotent_replay) {
+      void sendOrderConfirmationEmail(result.order_id).catch(() => {});
+    }
     return NextResponse.json(result, { status: result.idempotent_replay ? 200 : 201 });
   } catch (err) {
     if (err instanceof CommerceError) {
