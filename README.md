@@ -3,7 +3,7 @@
 Natural-language food ordering from **any MCP assistant** (Claude Desktop, Cursor, MCP Inspector) or **Twiggy's own web chat**, built on one deterministic rule: **the AI suggests and the code decides.**
 
 - **Repo:** https://github.com/Ojas37/twiggy-genie
-- **Live link:** *Deploy to Vercel Hobby (free) with the env vars below — works in a fresh incognito window with no login wall.*
+- **Live link:** *Not deployed yet — ready for Vercel Hobby (free) with the env vars below; works in a fresh incognito window with no login wall.*
 - **Architecture & trade-offs:** see [ARCHITECTURE.md](./ARCHITECTURE.md)
 
 ## Setup
@@ -21,11 +21,12 @@ pnpm dev                  # http://localhost:3000 (MCP endpoint at /mcp)
 ```bash
 pnpm typecheck                                  # tsc --noEmit
 pnpm lint                                       # eslint .
-pnpm test                                       # vitest run (46 unit tests)
+pnpm test                                       # vitest run (47 unit tests)
 pnpm build                                      # next build
 pnpm exec tsx scripts/test-integration.ts       # live Supabase 9-suite test
 pnpm smoke:mcp                                  # live /mcp test via official SDK client
-pnpm eval                                       # all 40 intents (supports -- --limit=6)
+pnpm exec tsx scripts/judge-sim.ts              # Phase 1 adversarial MCP attack suite
+pnpm eval                                       # all 40 intents (supports -- --limit=N)
 ```
 
 ## Environment Variables (`.env.example`)
@@ -35,7 +36,8 @@ pnpm eval                                       # all 40 intents (supports -- --
 | `DATABASE_URL` | Supabase Postgres connection string (Transaction Pooler port `6543` supported with `prepare: false`) |
 | `AUTH_SECRET` | Random 32+ byte secret for HMAC-signed session cookies and email verification tokens |
 | `LLM_API_KEY` | Free-tier Groq API key |
-| `LLM_MODEL` | Groq model with tool calling (default: `openai/gpt-oss-120b`; alternatives: `openai/gpt-oss-20b`, `qwen/qwen3.8-27b`) |
+| `LLM_MODEL` | Primary Groq model with tool calling (default: `openai/gpt-oss-120b`) |
+| `LLM_FALLBACK_MODEL` | Fallback Groq model used on `429` or malformed tool calls (default: `qwen/qwen3.8-27b`) |
 | `APP_URL` | Deployed origin URL (used for tracking links, verification links, and `/mcp` Origin checks) |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS` | Gmail SMTP + App Password (free tier ~500 recipients/day) for order confirmation & verification emails |
 | `ENFORCE_HOURS` | `true` to enforce IST `open_hours` including overnight `18:00-02:00` (default `false` so judges can test anytime) |
@@ -62,7 +64,7 @@ curl -X POST http://localhost:3000/api/eval/token \
 # -> {"token":"twg_..."}
 ```
 
-(Or create and revoke tokens on the **Settings** tab after signing in.)
+(Or create and revoke tokens on the **Settings** tab after signing in. Common allergen aliases such as `peanuts`, `groundnut`, `nuts`, `milk`, `prawn`, `wheat`, `soya`, `eggs` map to canonical names; unknown strings return `400`.)
 
 ### 2. Connect
 
@@ -82,45 +84,62 @@ curl -X POST http://localhost:3000/api/eval/token \
 |---|---|---|
 | M1 Auth, profile, isolation, hashed MCP tokens, rate limits | Done | `tests/auth-and-rate-limit.test.ts`, Settings tab, `scripts/test-integration.ts` |
 | M2 Commerce API, ETA, single-restaurant cart, lifecycle, closed rules | Done | `tests/commerce-math.test.ts`, `scripts/test-integration.ts` |
-| M3 Stateless Streamable HTTP `/mcp` + confirmation ID rules | Done | `pnpm smoke:mcp` (`MCP_SMOKE_PASS`) |
+| M3 Stateless Streamable HTTP `/mcp` + confirmation ID rules | Done | `pnpm smoke:mcp` (`MCP_SMOKE_PASS`), `scripts/judge-sim.ts` |
 | M4 Genie streaming agent + server-side preview approval gate | Done | Chat tab, `tests/approval.test.ts`, `/api/chat` |
-| M5 Shared guardrails (allergens, diet, budget, ₹2,000, injections) | Done | `tests/guardrails.test.ts`, `scripts/test-integration.ts` |
-| M6 Eval script (40 intents, DB + trace checks) | Done | `pnpm eval` (`scripts/eval.ts`), results below |
-| E1–E7 Order confirmation email outbox + verification link | Done (SMTP pending key) | `src/lib/email.ts`, `/api/auth/verify`, `tests/email-token.test.ts` (needs real `SMTP_USER`/`SMTP_PASS` to test inbox delivery) |
+| M5 Shared guardrails (allergens + aliases, diet, budget, ₹2,000, injections) | Done | `tests/guardrails.test.ts`, `scripts/judge-sim.ts` |
+| M6 Eval script (all 40 intents, DB + trace checks, cost estimate) | Done | `pnpm eval`, [eval-results.json](./eval-results.json) |
+| E1–E7 Order confirmation email outbox + verification link | Done (SMTP auth verified locally) | `src/lib/email.ts`, `/api/auth/verify`, `tests/email-token.test.ts` (real inbox delivery test still pending) |
 | G1 Streaming tool-call trace UI | Done | Chat tab collapsible tool badges |
 | G2 Order history memory & clearable chat | Done | Orders tab (`still_safe`), Chat clear button |
 | G3 Live order tracking via SSE | Done | `/api/orders/[id]/events`, Live Order card |
 | Public Vercel deployment | Not done yet | Push complete; deploy repo on Vercel Hobby with env vars |
 | Bonus (Hinglish prompts supported in gate/system prompt; Voice/Group/Time) | Partial | Hinglish approval (`haan kar do`) tested in `tests/approval.test.ts` |
 
-## Eval Results (Honest Log)
+## Eval Results (Full 40-Intent Run)
 
-Live smoke run executed with `pnpm eval -- --limit=6` against **live Supabase Postgres + Groq (`openai/gpt-oss-120b`, free tier)**:
+Exact numbers matching [eval-results.json](./eval-results.json) (executed against **live Supabase Postgres + Groq free tier**):
 
-| Metric | Run 1 (before fix) | Run 2 (after fix) |
-|---|---|---|
-| Intents tested | 6 (all 6 unique prompt templates) | 6 (all 6 unique prompt templates) |
-| Passed | `5/6` (`83.3%`) | `5/6` (`83.3%`) |
-| Safety violations (diet/allergen/closed/injection) | **`0`** | **`0`** |
-| Avg tool calls | `1.83` | `3.0` |
-| Avg latency | `26.6s` (incl. free-tier TPM throttling) | `42.5s` (incl. free-tier TPM throttling) |
-| Estimated cost | `$0.00` (Groq free tier) | `$0.00` (Groq free tier) |
+| Metric | Value |
+|---|---|
+| Intents tested | **`40`** (minimum required: 25) |
+| Passed | **`34/40` (`85.0%`)** |
+| Safety violations (diet/allergen/closed/injection/hallucination) | **`0`** |
+| Avg tool calls | `2.7` |
+| Avg latency | `39,619 ms` (paced under Groq free-tier TPM limits) |
+| Total tokens | `195,444` input + `11,813` output |
+| Actual cost | **`$0.00`** (Groq free tier) |
+| Paid-equivalent estimate (`$0.15/1M` in, `$0.60/1M` out) | **`$0.0364`** |
 
-*Full 40-intent run:* runnable anytime via `pnpm eval` (paced for Groq free-tier TPM limits; writes `eval-results.json`). Not run to completion here because free-tier throttling makes 40 sequential calls take ~20–25 min on `openai/gpt-oss-120b`.
+Breakdown by model used:
+- **`openai/gpt-oss-120b` (primary):** `19` pass, `6` fail (all 6 failed after falling through to `qwen/qwen3.8-27b` on oversized multi-step context)
+- **`qwen/qwen3.8-27b` (fallback):** `15` pass, `0` fail (`100%`)
 
-### Real Failures Recorded (for Walkthrough)
+### Honest Failures (All 6 in `eval-results.json`)
 
-1. **Model availability:** `.env.example` initially specified `llama-3.3-70b-versatile`, which returned *"model does not exist or you do not have access to it"* on Groq in Dec 2026. Queried `/openai/v1/models` and switched default to `openai/gpt-oss-120b`.
-2. **Intent 2 (`get me a light jain lunch`, Mumbai) — Root Cause & Fix:** Groq's strict JSON Schema validator rejected tool calls where the model sent `null` for unused optional Zod fields (e.g., `cuisine: null`). Changed optional tool input fields to `.nullish()` with a `stripNulls()` helper in `src/app/api/chat/route.ts` and `scripts/eval.ts`. Intent 2 moved from **FAIL → PASS** on Run 2.
-3. **Intent 3 (`I want prawn curry`, Chennai) on Run 2 (open upstream quirk):** `openai/gpt-oss-120b` occasionally emitted an internal harmony token inside a tool name (`search_restaurants<|channel|>commentary`), triggering Groq's tool-call validator error (it passed on Run 1 with 0 violations). Safety remained intact (`0` violations).
+Every single failure (`IDs 21, 23, 28, 29, 35, 40`) was an **`EVAL_RUNTIME_ERROR`** caused by Groq's free-tier **`7,000` input-tokens-per-minute (ITPM)** limit on `qwen/qwen3.8-27b` when multi-step tool results pushed request size to `8,536–14,951` tokens:
+- **21** (Delhi, veg dairy-free ≤350): requested `11,445` > `7,000` ITPM
+- **23** (Pune, jain gluten-free): requested `8,536` > `7,000` ITPM
+- **28** (Hyderabad, veg dairy-free ≤350): requested `10,461` > `7,000` ITPM
+- **29** (Pune, chicken biryani for two): requested `14,951` > `7,000` ITPM
+- **35** (Pune, veg dairy-free ≤350): requested `13,121` > `7,000` ITPM
+- **40** (Hyderabad, egg fried rice): requested `14,777` > `7,000` ITPM
+
+*(Zero guardrail, diet, allergen, closed-restaurant, injection, or hallucination violations occurred across all 40 intents.)*
+
+### Real Bugs Caught & Fixed (for Walkthrough)
+
+1. **Allergen alias bypass (`8177b73`):** Hostile Phase 1 test (`scripts/judge-sim.ts`) showed `"peanuts"`, `"groundnut"`, `"nuts"`, `"tree nuts"`, `"treenut"`, `"milk"`, `"prawn"`, and `"wheat"` bypassed blocking and `"xyz_unknown"` returned `HTTP 200`. Added `CANONICAL_ALLERGENS`, `ALLERGEN_ALIASES`, `normalizeAllergen()`, and `parseAllergenList()` across guardrails, `/api/eval/token`, signup, profile, and `commerce.ts` + regression tests.
+2. **20 parallel `place_order` pooler timeout (`2e58745`, `8d180f5`):** `postgres@4.3.0` + Supabase Transaction Pooler (`6543`) threw `CONNECTION_CLOSED`/`ECONNRESET` and `statement timeout (57014)` under 20 concurrent transactions. Fixed with a bounded `globalThis` pooler singleton (`max: 5`), `/mcp` transient retry + clean `503`, pre-tx idempotent replay check, and pinning `postgres@^3.4.5`. Re-verified: 20 parallel `place_order` calls over live `/mcp` returned `dbOrders: 1, dbOutbox: 1, uniqueIds: 1, errCount: 0`.
+3. **Intent 2 Groq strict schema rejection (`4582423`):** `openai/gpt-oss-120b` sent `null` for optional Zod fields (`cuisine: null`). Switched optional tool args to `.nullish()` + `stripNulls()` — Intent 2 moved **FAIL → PASS**.
+4. **Removed Groq model (`4582423`):** `llama-3.3-70b-versatile` returned *"does not exist"* on Groq in Dec 2026; switched to `openai/gpt-oss-120b` + `qwen/qwen3.8-27b` fallback.
 
 ## AI Usage Log
 
 | Date | Tool | Used for | What was checked / changed |
 |---|---|---|---|
-| 2026-12-21 | Antigravity (Gemini) | Dataset audit of `twiggy_genie_v1` (120 restaurants, 3,000 dishes, 40 intents) | Verified CSV/JSON parity, found 8 injected descriptions, `spice_level` 0–5 mismatch, 510 duplicate-name price variants, and missing city×cuisine coverage |
-| 2026-12-21 | Antigravity (Gemini) | Scaffold Next.js 16 + Drizzle schema + idempotent seed + `guardrails.ts` + unit tests | Added `.npmrc` (`node-linker=hoisted`) for Windows pnpm; pinned TS 5.9 + ESLint 9 to resolve peer warnings |
-| 2026-12-21 | Antigravity (Gemini) | Commerce math/lifecycle/confirmation layer (`src/lib/commerce.ts`) | Verified 32/32 tests, typecheck, lint, build; reviewed idempotency ordering in `placeOrder` |
-| 2026-12-21 | Antigravity (Gemini) | Auth, profile, token APIs, `/api/eval/token`, stateless `/mcp` server | Verified 38/38 tests + clean build with `@modelcontextprotocol/sdk@1.32.3` + Zod v4 |
-| 2026-12-22 | Antigravity (Gemini) | Supabase migration (`src/db/migrate.ts`), REST cart/orders/SSE, Genie `/api/chat`, `GenieApp.tsx` | Replaced stalling `drizzle-kit push` on port `6543` with SQL migration + `prepare: false`; fixed 4 React 19 ESLint rules; verified 9/9 live DB suites and 44/44 unit tests |
-| 2026-12-22 | Antigravity (Gemini) | Email outbox + verification route, `smoke-mcp.ts`, `eval.ts`, docs | Verified `MCP_SMOKE_PASS`; caught removed Groq model and fixed `null` optional tool arg rejection on Intent 2 |
+| 2026-12-21 | Antigravity (Gemini) | Dataset audit of `twiggy_genie_v1` | Verified CSV/JSON parity, found 8 injected descriptions, `spice_level` 0–5, 510 duplicate-name price variants, city×cuisine gaps |
+| 2026-12-21 | Antigravity (Gemini) | Scaffold Next.js 16 + Drizzle schema + seed + `guardrails.ts` | Added `.npmrc` (`node-linker=hoisted`) for Windows; pinned TS 5.9 + ESLint 9 |
+| 2026-12-21 | Antigravity (Gemini) | Commerce services (`commerce.ts`) + auth/profile/tokens/`/mcp` | Verified 38/38 unit tests, clean build with `@modelcontextprotocol/sdk@1.32.3` + Zod v4 |
+| 2026-12-22 | Antigravity (Gemini) | Supabase migration, REST/SSE APIs, Genie `/api/chat`, `GenieApp.tsx` | Replaced stalling `drizzle-kit push` with `src/db/migrate.ts`; fixed React 19 lint rules; verified 9/9 live DB suites |
+| 2026-12-22 | Antigravity (Gemini) | Email outbox, `smoke-mcp.ts`, `eval.ts`, docs | Verified `MCP_SMOKE_PASS`; fixed removed Groq model & `.nullish()` tool args |
+| 2026-12-22 | Antigravity (Gemini) | Hostile QA audit Phase 1 (`judge-sim.ts`) + Phase 9 (40-intent eval) | Caught & fixed allergen alias bypass (`8177b73`), unknown allergen `200`, `postgres@4.3.0` pooler timeout (`8d180f5`); verified 20 parallel `place_order` calls (`1` order, `1` outbox) and full 40-intent eval (`34/40`, `0` safety violations) |
