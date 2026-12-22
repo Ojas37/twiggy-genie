@@ -1,0 +1,70 @@
+import { NextResponse, type NextRequest } from "next/server";
+import { z } from "zod";
+import { getSessionUser, isAllowedOrigin } from "@/lib/auth";
+import { getOrderHistory, placeOrder } from "@/lib/commerce";
+import { CommerceError } from "@/lib/commerce-math";
+
+const placeOrderSchema = z.object({
+  confirmation_id: z.string().min(1).max(128),
+  confirm_high_value: z.boolean().optional(),
+});
+
+export async function GET(req: NextRequest) {
+  const user = await getSessionUser(req);
+  if (!user) {
+    return NextResponse.json({ error: "Unauthorized." }, { status: 401 });
+  }
+  const limitParam = req.nextUrl.searchParams.get("limit");
+  const limit = limitParam ? Number(limitParam) : 20;
+  try {
+    const history = await getOrderHistory(user, {
+      limit: Number.isFinite(limit) ? limit : 20,
+    });
+    return NextResponse.json(history);
+  } catch (err) {
+    if (err instanceof CommerceError) {
+      return NextResponse.json(
+        { error: { code: err.code, reason: err.message } },
+        { status: err.status }
+      );
+    }
+    return NextResponse.json({ error: "Failed to load orders." }, { status: 500 });
+  }
+}
+
+export async function POST(req: NextRequest) {
+  if (!isAllowedOrigin(req)) {
+    return NextResponse.json({ error: "Invalid origin." }, { status: 403 });
+  }
+  const user = await getSessionUser(req);
+  if (!user) {
+    return NextResponse.json({ error: "Unauthorized." }, { status: 401 });
+  }
+
+  const body = await req.json().catch(() => null);
+  const parsed = placeOrderSchema.safeParse(body);
+  if (!parsed.success) {
+    return NextResponse.json(
+      {
+        error: {
+          code: "CONFIRMATION_REQUIRED",
+          reason: "confirmation_id is required.",
+        },
+      },
+      { status: 400 }
+    );
+  }
+
+  try {
+    const result = await placeOrder(user, parsed.data);
+    return NextResponse.json(result, { status: result.idempotent_replay ? 200 : 201 });
+  } catch (err) {
+    if (err instanceof CommerceError) {
+      return NextResponse.json(
+        { error: { code: err.code, reason: err.message } },
+        { status: err.status }
+      );
+    }
+    return NextResponse.json({ error: "Order failed." }, { status: 500 });
+  }
+}
