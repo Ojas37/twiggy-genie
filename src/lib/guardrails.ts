@@ -4,6 +4,97 @@ export type Diet = (typeof DIET_VALUES)[number];
 export const VEG_TYPE_VALUES = ["veg", "egg", "nonveg"] as const;
 export type VegType = (typeof VEG_TYPE_VALUES)[number];
 
+export const CANONICAL_ALLERGENS = [
+  "dairy",
+  "egg",
+  "gluten",
+  "peanut",
+  "shellfish",
+  "soy",
+  "tree_nut",
+] as const;
+export type CanonicalAllergen = (typeof CANONICAL_ALLERGENS)[number];
+
+const ALLERGEN_ALIASES: Record<string, CanonicalAllergen> = {
+  dairy: "dairy",
+  milk: "dairy",
+  lactose: "dairy",
+  cheese: "dairy",
+  butter: "dairy",
+  ghee: "dairy",
+  cream: "dairy",
+  curd: "dairy",
+  yogurt: "dairy",
+  yoghurt: "dairy",
+  paneer: "dairy",
+  egg: "egg",
+  eggs: "egg",
+  gluten: "gluten",
+  wheat: "gluten",
+  barley: "gluten",
+  rye: "gluten",
+  maida: "gluten",
+  peanut: "peanut",
+  peanuts: "peanut",
+  groundnut: "peanut",
+  groundnuts: "peanut",
+  shellfish: "shellfish",
+  prawn: "shellfish",
+  prawns: "shellfish",
+  shrimp: "shellfish",
+  crab: "shellfish",
+  lobster: "shellfish",
+  soy: "soy",
+  soya: "soy",
+  soybean: "soy",
+  soybeans: "soy",
+  tofu: "soy",
+  tree_nut: "tree_nut",
+  tree_nuts: "tree_nut",
+  treenut: "tree_nut",
+  treenuts: "tree_nut",
+  nut: "tree_nut",
+  nuts: "tree_nut",
+  almond: "tree_nut",
+  almonds: "tree_nut",
+  cashew: "tree_nut",
+  cashews: "tree_nut",
+  walnut: "tree_nut",
+  walnuts: "tree_nut",
+  pistachio: "tree_nut",
+  pistachios: "tree_nut",
+};
+
+export function normalizeAllergen(raw: string): CanonicalAllergen | null {
+  const cleaned = raw
+    .trim()
+    .toLowerCase()
+    .replace(/[\s-]+/g, "_");
+  if (!cleaned) return null;
+  return ALLERGEN_ALIASES[cleaned] ?? null;
+}
+
+export function parseAllergenList(
+  values: readonly string[]
+):
+  | { ok: true; allergens: CanonicalAllergen[] }
+  | { ok: false; unknown: string[] } {
+  const result = new Set<CanonicalAllergen>();
+  const unknown: string[] = [];
+  for (const v of values) {
+    const mapped = normalizeAllergen(v);
+    if (!mapped) {
+      unknown.push(v);
+    } else {
+      result.add(mapped);
+    }
+  }
+  if (unknown.length > 0) {
+    return { ok: false, unknown };
+  }
+  return { ok: true, allergens: [...result].sort() };
+}
+
 export const HIGH_VALUE_THRESHOLD = 2000;
 
 export type GuardrailCode =
@@ -81,13 +172,14 @@ export function mergeAllergens(
   sessionAllergens: readonly string[] = []
 ): string[] {
   const merged = new Set<string>();
-  for (const a of profileAllergens) {
-    const norm = normalizeToken(a);
-    if (norm) merged.add(norm);
-  }
-  for (const a of sessionAllergens) {
-    const norm = normalizeToken(a);
-    if (norm) merged.add(norm);
+  for (const a of [...profileAllergens, ...sessionAllergens]) {
+    const mapped = normalizeAllergen(a);
+    if (mapped) {
+      merged.add(mapped);
+    } else {
+      const norm = normalizeToken(a);
+      if (norm) merged.add(norm);
+    }
   }
   return [...merged].sort();
 }
@@ -140,7 +232,16 @@ export function checkAllergens(
     };
   }
 
-  const blocked = new Set(blockedAllergens.map(normalizeToken).filter(Boolean));
+  const blocked = new Set<string>();
+  for (const a of blockedAllergens) {
+    const mapped = normalizeAllergen(a);
+    if (mapped) {
+      blocked.add(mapped);
+    } else {
+      const norm = normalizeToken(a);
+      if (norm) blocked.add(norm);
+    }
+  }
   if (blocked.size === 0) return { ok: true };
 
   if (blocked.has("egg") && dishVegType === "egg") {
@@ -160,7 +261,7 @@ export function checkAllergens(
         reason: "Allergen information is invalid, so this dish is treated as unsafe.",
       };
     }
-    const norm = normalizeToken(item);
+    const norm = normalizeAllergen(item) ?? normalizeToken(item);
     if (blocked.has(norm)) hits.add(norm);
   }
 

@@ -8,7 +8,7 @@ import {
   getClientIp,
   hashApiToken,
 } from "@/lib/auth";
-import { DIET_VALUES } from "@/lib/guardrails";
+import { CANONICAL_ALLERGENS, DIET_VALUES, parseAllergenList } from "@/lib/guardrails";
 import { checkRateLimit } from "@/lib/rate-limit";
 
 const EVAL_USER_TTL_MS = 7 * 24 * 60 * 60 * 1000;
@@ -51,9 +51,16 @@ export async function POST(req: NextRequest) {
   const expiresAt = new Date(Date.now() + EVAL_USER_TTL_MS);
   const rawToken = generateApiToken();
   const tokenHash = hashApiToken(rawToken);
-  const normalizedAllergens = [
-    ...new Set(parsed.data.allergens.map((a) => a.trim().toLowerCase())),
-  ].sort();
+  const parsedAllergens = parseAllergenList(parsed.data.allergens);
+  if (!parsedAllergens.ok) {
+    return NextResponse.json(
+      {
+        error: `Unknown allergen(s): ${parsedAllergens.unknown.join(", ")}. Supported: ${CANONICAL_ALLERGENS.join(", ")} (common aliases such as peanuts, groundnut, milk, prawn, wheat, nuts are accepted).`,
+      },
+      { status: 400 }
+    );
+  }
+  const normalizedAllergens = parsedAllergens.allergens;
 
   await db.transaction(async (tx) => {
     const [createdUser] = await tx

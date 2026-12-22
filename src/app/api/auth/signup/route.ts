@@ -10,7 +10,7 @@ import {
   isAllowedOrigin,
   setSessionCookie,
 } from "@/lib/auth";
-import { DIET_VALUES } from "@/lib/guardrails";
+import { CANONICAL_ALLERGENS, DIET_VALUES, parseAllergenList } from "@/lib/guardrails";
 import { sendVerificationEmail } from "@/lib/email";
 import { checkRateLimit } from "@/lib/rate-limit";
 
@@ -69,10 +69,17 @@ export async function POST(req: NextRequest) {
     );
   }
 
+  const parsedAllergens = parseAllergenList(parsed.data.allergens);
+  if (!parsedAllergens.ok) {
+    return NextResponse.json(
+      {
+        error: `Unknown allergen(s): ${parsedAllergens.unknown.join(", ")}. Supported: ${CANONICAL_ALLERGENS.join(", ")}.`,
+      },
+      { status: 400 }
+    );
+  }
   const passwordHash = await hashPassword(parsed.data.password);
-  const normalizedAllergens = [
-    ...new Set(parsed.data.allergens.map((a) => a.trim().toLowerCase())),
-  ].sort();
+  const normalizedAllergens = parsedAllergens.allergens;
 
   const user = await db.transaction(async (tx) => {
     const [created] = await tx

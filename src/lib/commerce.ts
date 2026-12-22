@@ -24,15 +24,30 @@ import {
 } from "./commerce-math";
 import { getEnforceHours, getSimSpeed } from "./env";
 import {
+  CANONICAL_ALLERGENS,
   checkBudget,
   evaluateDishSafety,
   mergeAllergens,
+  parseAllergenList,
   requiresHighValueConfirm,
   sanitizeRestaurantForModel,
   type Diet,
   type GuardrailViolation,
   type SafeRestaurantForModel,
 } from "./guardrails";
+
+function validateExcludeAllergens(input?: string[]): string[] {
+  if (!input || input.length === 0) return [];
+  const parsed = parseAllergenList(input);
+  if (!parsed.ok) {
+    throw new CommerceError(
+      "BAD_REQUEST",
+      `Unknown allergen(s): ${parsed.unknown.join(", ")}. Supported: ${CANONICAL_ALLERGENS.join(", ")}.`,
+      400
+    );
+  }
+  return parsed.allergens;
+}
 
 export interface AuthenticatedUser {
   userId: string;
@@ -290,7 +305,7 @@ export async function searchRestaurants(
 
   const sessionAllergens = mergeAllergens(
     cart.sessionAllergens,
-    filters.exclude_allergens ?? []
+    validateExcludeAllergens(filters.exclude_allergens)
   );
 
   // Explicit column list: description is NEVER selected.
@@ -474,7 +489,7 @@ export async function getMenu(
   const safeRest = toGuardrailRestaurant(restRows[0]);
   const sessionAllergens = mergeAllergens(
     cart.sessionAllergens,
-    input.exclude_allergens ?? []
+    validateExcludeAllergens(input.exclude_allergens)
   );
 
   const dishRows = await db
@@ -583,7 +598,7 @@ export async function addToCart(
 
     const nextSessionAllergens = mergeAllergens(
       cart.sessionAllergens,
-      input.exclude_allergens ?? []
+      validateExcludeAllergens(input.exclude_allergens)
     );
 
     const safety = evaluateDishSafety(
@@ -721,7 +736,7 @@ export async function updateCartItem(
 
     const nextSessionAllergens = mergeAllergens(
       cart.sessionAllergens,
-      input.exclude_allergens ?? []
+      validateExcludeAllergens(input.exclude_allergens)
     );
     const effectiveMaxTotal = input.max_total ?? cart.maxTotal;
 

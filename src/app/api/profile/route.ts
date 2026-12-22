@@ -4,7 +4,7 @@ import { z } from "zod";
 import { db } from "@/db";
 import { profiles } from "@/db/schema";
 import { getCityDefaultCoords, getSessionUser, isAllowedOrigin } from "@/lib/auth";
-import { DIET_VALUES } from "@/lib/guardrails";
+import { CANONICAL_ALLERGENS, DIET_VALUES, parseAllergenList } from "@/lib/guardrails";
 
 const profileUpdateSchema = z.object({
   city: z.string().min(1).max(64).optional(),
@@ -90,9 +90,19 @@ export async function PUT(req: NextRequest) {
     if (parsed.data.lng === undefined) nextLng = cityCoords.lng;
   }
 
-  const nextAllergens = parsed.data.allergens
-    ? [...new Set(parsed.data.allergens.map((a) => a.trim().toLowerCase()))].sort()
-    : current.allergens;
+  let nextAllergens = current.allergens;
+  if (parsed.data.allergens) {
+    const parsedAllergens = parseAllergenList(parsed.data.allergens);
+    if (!parsedAllergens.ok) {
+      return NextResponse.json(
+        {
+          error: `Unknown allergen(s): ${parsedAllergens.unknown.join(", ")}. Supported: ${CANONICAL_ALLERGENS.join(", ")}.`,
+        },
+        { status: 400 }
+      );
+    }
+    nextAllergens = parsedAllergens.allergens;
+  }
 
   const [updated] = await db
     .update(profiles)

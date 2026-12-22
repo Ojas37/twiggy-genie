@@ -7,6 +7,8 @@ import {
   evaluateDishSafety,
   isWithinOpenHoursIst,
   mergeAllergens,
+  normalizeAllergen,
+  parseAllergenList,
   requiresHighValueConfirm,
   sanitizeRestaurantForModel,
 } from "../src/lib/guardrails";
@@ -111,6 +113,40 @@ describe("mergeAllergens & checkAllergens", () => {
 
   it("normalizes case and whitespace on allergen names", () => {
     expect(checkAllergens([" Tree_Nut "], "veg", ["tree_nut"])).toMatchObject({
+      ok: false,
+      code: "ALLERGEN_BLOCKED",
+    });
+  });
+
+  it("maps common allergen aliases and rejects unknown names", () => {
+    expect(normalizeAllergen("peanuts")).toBe("peanut");
+    expect(normalizeAllergen("groundnut")).toBe("peanut");
+    expect(normalizeAllergen("nuts")).toBe("tree_nut");
+    expect(normalizeAllergen("tree nuts")).toBe("tree_nut");
+    expect(normalizeAllergen("treenut")).toBe("tree_nut");
+    expect(normalizeAllergen("milk")).toBe("dairy");
+    expect(normalizeAllergen("prawn")).toBe("shellfish");
+    expect(normalizeAllergen("wheat")).toBe("gluten");
+    expect(normalizeAllergen("soya")).toBe("soy");
+    expect(normalizeAllergen("eggs")).toBe("egg");
+    expect(normalizeAllergen("xyz_unknown")).toBeNull();
+    expect(parseAllergenList(["milk", "peanuts"])).toEqual({
+      ok: true,
+      allergens: ["dairy", "peanut"],
+    });
+    expect(parseAllergenList(["xyz_unknown"])).toEqual({
+      ok: false,
+      unknown: ["xyz_unknown"],
+    });
+    expect(checkAllergens(["peanut"], "veg", ["groundnut"])).toMatchObject({
+      ok: false,
+      code: "ALLERGEN_BLOCKED",
+    });
+    expect(checkAllergens(["dairy"], "veg", ["milk"])).toMatchObject({
+      ok: false,
+      code: "ALLERGEN_BLOCKED",
+    });
+    expect(checkAllergens(["shellfish"], "nonveg", ["prawn"])).toMatchObject({
       ok: false,
       code: "ALLERGEN_BLOCKED",
     });
