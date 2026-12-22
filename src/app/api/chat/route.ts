@@ -509,10 +509,25 @@ Current signed-in user context (authoritative; enforced in code):
             messages: priorMessages,
             tools,
             stopWhen: stepCountIs(8),
+            maxRetries: 0,
           });
-          for await (const delta of result.textStream) {
-            assistantText += delta;
-            emit({ type: "text", delta });
+          for await (const part of result.fullStream) {
+            if (part.type === "text-delta") {
+              const chunk =
+                "text" in part && typeof part.text === "string"
+                  ? part.text
+                  : "textDelta" in part && typeof part.textDelta === "string"
+                    ? part.textDelta
+                    : "";
+              if (chunk) {
+                assistantText += chunk;
+                emit({ type: "text", delta: chunk });
+              }
+            } else if (part.type === "error") {
+              throw part.error instanceof Error
+                ? part.error
+                : new Error(String(part.error));
+            }
           }
         };
 
@@ -524,7 +539,7 @@ Current signed-in user context (authoritative; enforced in code):
           const shouldFallback =
             !assistantText.trim() &&
             fallbackModelName !== modelName &&
-            /429|rate.?limit|<\|channel\|>|tool call validation|tokens per minute/i.test(
+            /429|rate.?limit|quota|rpd|tpm|itpm|<\|channel\|>|tool call validation/i.test(
               msg
             );
           if (!shouldFallback) throw primaryErr;
@@ -537,7 +552,10 @@ Current signed-in user context (authoritative; enforced in code):
         }
       } catch (err) {
         const message = friendlyLlmError(err);
-        if (!assistantText.trim()) assistantText = message;
+        if (!assistantText.trim()) {
+          assistantText = message;
+          emit({ type: "text", delta: message });
+        }
         emit({ type: "error", message });
       } finally {
         const meta: StoredToolMeta = {
