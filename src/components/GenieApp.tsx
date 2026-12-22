@@ -196,6 +196,8 @@ export default function GenieApp() {
   const [tokenLabel, setTokenLabel] = useState("");
   const [newRawToken, setNewRawToken] = useState<string | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [verifyNotice, setVerifyNotice] = useState<string | null>(null);
+  const [resendingVerify, setResendingVerify] = useState(false);
 
   const mcpUrl = origin ? `${origin}/mcp` : "/mcp";
 
@@ -273,6 +275,9 @@ export default function GenieApp() {
 
   useEffect(() => {
     let active = true;
+    const verifiedParam =
+      typeof window !== "undefined" &&
+      new URLSearchParams(window.location.search).get("verified") === "1";
     void (async () => {
       try {
         const res = await fetch("/api/auth/me", { cache: "no-store" });
@@ -287,6 +292,10 @@ export default function GenieApp() {
         setUser(data.user);
         setProfile(data.profile);
         setProfileDraft(data.profile);
+        if (verifiedParam) {
+          setVerifyNotice("Email verified! Order confirmation emails are now enabled.");
+          window.history.replaceState({}, "", "/");
+        }
         await Promise.all([refreshCart(), refreshChat(), refreshOrders(), refreshTokens()]);
       } finally {
         if (active) setLoadingAuth(false);
@@ -373,6 +382,11 @@ export default function GenieApp() {
         return;
       }
       setPassword("");
+      setTab("chat");
+      setNewRawToken(null);
+      setTokenLabel("");
+      setSettingsMsg(null);
+      setBannerError(null);
       await loadSession();
     } finally {
       setAuthBusy(false);
@@ -383,12 +397,37 @@ export default function GenieApp() {
     await fetch("/api/auth/logout", { method: "POST" });
     setUser(null);
     setProfile(null);
+    setProfileDraft(null);
     setCart(null);
     setMessages([]);
+    setChatId(null);
     setActiveOrder(null);
     setPreview(null);
+    setHvConfirmStep(false);
     setOrders([]);
     setTokens([]);
+    setNewRawToken(null);
+    setTokenLabel("");
+    setSettingsMsg(null);
+    setBannerError(null);
+    setVerifyNotice(null);
+    setTab("chat");
+  };
+
+  const handleResendVerification = async () => {
+    setResendingVerify(true);
+    setVerifyNotice(null);
+    try {
+      const res = await fetch("/api/auth/verify/resend", { method: "POST" });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setVerifyNotice(getErrorText(data, "Could not resend verification email."));
+        return;
+      }
+      setVerifyNotice("Verification email sent! Check your inbox and spam folder.");
+    } finally {
+      setResendingVerify(false);
+    }
   };
 
   const sendMessage = async (textToSend?: string) => {
@@ -892,6 +931,40 @@ export default function GenieApp() {
           </nav>
         </div>
       </header>
+
+      {user.email && !user.email_verified && !user.email.endsWith(".test") && (
+        <div className="mx-auto mt-3 max-w-6xl px-4">
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-200 bg-amber-50 px-4 py-2 text-xs text-amber-900">
+            <span>
+              <strong>Email not verified yet ({user.email}).</strong> Ordering works right away,
+              but order confirmation emails are sent only after you click the verification link in your inbox (check spam too).
+            </span>
+            <button
+              type="button"
+              disabled={resendingVerify}
+              onClick={() => void handleResendVerification()}
+              className="rounded border border-amber-400 bg-white px-2.5 py-1 font-medium text-amber-900 hover:bg-amber-100 disabled:opacity-50"
+            >
+              {resendingVerify ? "Sending..." : "Resend link"}
+            </button>
+          </div>
+        </div>
+      )}
+
+      {verifyNotice && (
+        <div className="mx-auto mt-3 max-w-6xl px-4">
+          <div className="flex items-center justify-between rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-2 text-xs text-emerald-800">
+            <span>{verifyNotice}</span>
+            <button
+              type="button"
+              onClick={() => setVerifyNotice(null)}
+              className="ml-4 font-semibold"
+            >
+              ×
+            </button>
+          </div>
+        </div>
+      )}
 
       {bannerError && (
         <div className="mx-auto mt-3 max-w-6xl px-4">
