@@ -435,7 +435,7 @@ export async function searchRestaurants(
       results.push({
         ...safeRest,
         eta_minutes: minEta,
-        matching_dishes: safeMatchingDishes.slice(0, 8),
+        matching_dishes: safeMatchingDishes.slice(0, 4),
         total_matching_dishes: safeMatchingDishes.length,
       });
     }
@@ -445,7 +445,8 @@ export async function searchRestaurants(
 
   return {
     city: profile.city,
-    results,
+    results: results.slice(0, 5),
+    total_matching_restaurants: results.length,
     blocked_summary:
       results.length === 0 && unsafeCandidates > 0
         ? `${unsafeCandidates} matching dish(es) were blocked by diet, allergen, or closed-restaurant rules.`

@@ -16,3 +16,4 @@ next-env.d.ts
 *.log
 *.tsbuildinfo
 coverage/
+ui-test-output/
