@@ -186,6 +186,7 @@ export default function GenieApp() {
   const [cart, setCart] = useState<CartSnapshot | null>(null);
   const [preview, setPreview] = useState<PreviewData | null>(null);
   const [hvConfirmStep, setHvConfirmStep] = useState(false);
+  const [placingOrder, setPlacingOrder] = useState(false);
   const [activeOrder, setActiveOrder] = useState<TrackedOrder | null>(null);
   const [orders, setOrders] = useState<OrderHistoryEntry[]>([]);
 
@@ -585,33 +586,40 @@ export default function GenieApp() {
   };
 
   const handlePlaceFromPreview = async () => {
-    if (!preview) return;
+    if (!preview || placingOrder) return;
     if (preview.high_value && !hvConfirmStep) {
       setHvConfirmStep(true);
       return;
     }
     setBannerError(null);
-    const res = await fetch("/api/orders", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        confirmation_id: preview.confirmation_id,
-        confirm_high_value: preview.high_value ? true : undefined,
-      }),
-    });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) {
-      setBannerError(getErrorText(data, "Order could not be placed."));
-      return;
+    setPlacingOrder(true);
+    try {
+      const res = await fetch("/api/orders", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          confirmation_id: preview.confirmation_id,
+          confirm_high_value: preview.high_value ? true : undefined,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setBannerError(getErrorText(data, "Order could not be placed."));
+        return;
+      }
+      setPreview(null);
+      setHvConfirmStep(false);
+      const [, ordRes] = await Promise.all([
+        refreshCart(),
+        fetch(`/api/orders/${data.order_id}`),
+      ]);
+      if (ordRes.ok) {
+        setActiveOrder((await ordRes.json()) as TrackedOrder);
+      }
+      void refreshOrders();
+    } finally {
+      setPlacingOrder(false);
     }
-    setPreview(null);
-    setHvConfirmStep(false);
-    await refreshCart();
-    const ordRes = await fetch(`/api/orders/${data.order_id}`);
-    if (ordRes.ok) {
-      setActiveOrder((await ordRes.json()) as TrackedOrder);
-    }
-    void refreshOrders();
   };
 
   const handleCancelOrder = async (orderId: string) => {
@@ -1196,12 +1204,15 @@ export default function GenieApp() {
                         <div className="flex gap-2">
                           <button
                             type="button"
+                            disabled={placingOrder}
                             onClick={handlePlaceFromPreview}
-                            className="flex-1 rounded-md bg-orange-600 py-1.5 font-semibold text-white hover:bg-orange-700"
+                            className="flex-1 rounded-md bg-orange-600 py-1.5 font-semibold text-white hover:bg-orange-700 disabled:opacity-60"
                           >
-                            {preview.high_value && !hvConfirmStep
-                              ? "Continue (above ₹2,000)"
-                              : "Confirm & Place"}
+                            {placingOrder
+                              ? "Placing..."
+                              : preview.high_value && !hvConfirmStep
+                                ? "Continue (above ₹2,000)"
+                                : "Confirm & Place"}
                           </button>
                           <button
                             type="button"

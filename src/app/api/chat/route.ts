@@ -531,20 +531,31 @@ Current signed-in user context (authoritative; enforced in code):
           }
         };
 
-        try {
-          await tryModel(modelName);
-        } catch (primaryErr) {
-          const msg =
-            primaryErr instanceof Error ? primaryErr.message : String(primaryErr);
-          const shouldFallback =
-            !assistantText.trim() &&
-            fallbackModelName !== modelName &&
-            /429|rate.?limit|quota|rpd|tpm|itpm|<\|channel\|>|tool call validation/i.test(
-              msg
-            );
-          if (!shouldFallback) throw primaryErr;
-          await tryModel(fallbackModelName);
+        const candidates = [
+          ...new Set([modelName, fallbackModelName, "openai/gpt-oss-20b"]),
+        ].filter(Boolean);
+        let lastErr: unknown;
+        let succeeded = false;
+        for (const candidate of candidates) {
+          try {
+            await tryModel(candidate);
+            succeeded = true;
+            break;
+          } catch (candidateErr) {
+            lastErr = candidateErr;
+            const msg =
+              candidateErr instanceof Error
+                ? candidateErr.message
+                : String(candidateErr);
+            const canRetry =
+              !assistantText.trim() &&
+              /429|rate.?limit|quota|rpd|tpm|itpm|<\|channel\|>|tool call validation/i.test(
+                msg
+              );
+            if (!canRetry) throw candidateErr;
+          }
         }
+        if (!succeeded && lastErr) throw lastErr;
 
         if (!assistantText.trim()) {
           assistantText = "Done—please check the cart and tool details.";

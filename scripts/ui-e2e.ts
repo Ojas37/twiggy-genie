@@ -162,9 +162,29 @@ async function sendChat(page: Page, text: string, timeoutMs = 60_000) {
   );
   await page.waitForTimeout(300);
 
+  // Retry once after a short pause when Groq free-tier rate limit banner appears.
   const bubbles = page.locator("div.whitespace-pre-wrap");
   const count = await bubbles.count();
-  const reply = ((await bubbles.nth(count - 1).textContent()) ?? "").trim();
+  let reply = ((await bubbles.nth(count - 1).textContent()) ?? "").trim();
+  if (/temporarily rate-limited/i.test(reply)) {
+    await page.waitForTimeout(8000);
+    await input.fill(text);
+    await page.getByRole("button", { name: "Send" }).click();
+    const prev2 = count;
+    await page.waitForFunction(
+      (prev) => {
+        const btn = Array.from(document.querySelectorAll("button[type='submit']")).find(
+          (b) => b.textContent?.trim() === "Send"
+        );
+        const bs = document.querySelectorAll("div.whitespace-pre-wrap");
+        return Boolean(btn && bs.length >= prev + 2);
+      },
+      prev2,
+      { timeout: timeoutMs }
+    );
+    await page.waitForTimeout(300);
+    reply = ((await bubbles.nth((await bubbles.count()) - 1).textContent()) ?? "").trim();
+  }
   const summaries = await page.locator("details summary").allTextContents();
   const cartText = ((await page.locator("aside").first().textContent()) ?? "").trim();
   return { reply, toolCalls: summaries.map((s) => s.trim()), cartText };
@@ -305,15 +325,14 @@ async function runScenarios(browser: Browser) {
       s2d = await shot(page, "s2-confirm-yes-retry");
     }
 
-    // Wait for SSE Live Order Tracker to reach DELIVERED (SIM_SPEED=10 => ~30s)
+    // Wait for SSE Live Order Tracker to reach DELIVERED (SIM_SPEED=4 => ~75s)
     let reachedDelivered = false;
     if (db4.ordersCount === 1) {
       try {
-        await page.getByText("DELIVERED", { exact: true }).waitFor({ timeout: 45_000 });
         await page.waitForFunction(
-          () => document.body.innerText.includes("DELIVERED") && document.querySelector("aside")?.textContent?.includes("DELIVERED"),
+          () => document.querySelector("aside")?.textContent?.includes("DELIVERED"),
           null,
-          { timeout: 45_000 }
+          { timeout: 95_000 }
         );
         reachedDelivered = true;
       } catch {
@@ -519,7 +538,7 @@ async function runScenarios(browser: Browser) {
     const dbMid = await dbSnapshot(u.userId);
     const s4d2 = await shot(page, "s4-hv-second-confirm");
     await page.getByRole("button", { name: "Confirm & Place" }).click();
-    await page.waitForTimeout(2000);
+    await page.getByText("Live Order").waitFor({ timeout: 20_000 });
     const dbAfterHv = await dbSnapshot(u.userId);
     const s4d3 = await shot(page, "s4-hv-placed");
     record({
@@ -553,9 +572,9 @@ async function runScenarios(browser: Browser) {
     await page.reload({ waitUntil: "networkidle" });
     await page.getByRole("button", { name: "Preview Order" }).click();
     await page.getByRole("button", { name: "Confirm & Place" }).click();
-    await page.getByRole("button", { name: "Cancel order" }).waitFor({ timeout: 10_000 });
+    await page.getByRole("button", { name: "Cancel order" }).waitFor({ timeout: 20_000 });
     await page.getByRole("button", { name: "Cancel order" }).click();
-    await page.waitForTimeout(1500);
+    await page.waitForTimeout(2500);
     const db1 = await dbSnapshot(u.userId);
     const s5a = await shot(page, "s5-cancelled-in-window");
     record({
@@ -566,7 +585,7 @@ async function runScenarios(browser: Browser) {
       screenshot: s5a,
     });
 
-    // Order 2: wait 8s (PREPARING starts at 6s under SIM_SPEED=10) and verify cancel rejected
+    // Order 2: wait 16s (PREPARING starts at 15s under SIM_SPEED=4) and verify cancel rejected
     await page.evaluate(async () => {
       await fetch("/api/cart", {
         method: "POST",
@@ -577,8 +596,8 @@ async function runScenarios(browser: Browser) {
     await page.reload({ waitUntil: "networkidle" });
     await page.getByRole("button", { name: "Preview Order" }).click();
     await page.getByRole("button", { name: "Confirm & Place" }).click();
-    await page.getByText("Live Order").waitFor({ timeout: 10_000 });
-    await page.waitForTimeout(8500);
+    await page.getByText("Live Order").waitFor({ timeout: 20_000 });
+    await page.waitForTimeout(16_500);
     const latestOrderId = (await dbSnapshot(u.userId)).orderIds[1]?.id;
     const cancelRes = await page.evaluate(async (oid) => {
       const r = await fetch(`/api/orders/${oid}`, { method: "DELETE" });
