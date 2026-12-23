@@ -733,7 +733,7 @@ async function runScenarios(browser: Browser) {
     }).then((r) => r.status);
 
     await page.getByRole("button", { name: "Revoke" }).click();
-    await page.waitForTimeout(800);
+    await page.getByText(/Revoked/i).waitFor({ timeout: 10_000 });
     const s10b = await shot(page, "s10-token-revoked");
 
     const afterStatus = await fetch(`${BASE_URL}/mcp`, {

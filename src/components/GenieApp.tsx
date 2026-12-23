@@ -264,7 +264,12 @@ export default function GenieApp() {
         setProfile(null);
         return;
       }
-      const data = (await res.json()) as { user: UserInfo; profile: Profile | null };
+      const data = (await res.json()) as { user: UserInfo | null; profile: Profile | null };
+      if (!data.user) {
+        setUser(null);
+        setProfile(null);
+        return;
+      }
       setUser(data.user);
       setProfile(data.profile);
       setProfileDraft(data.profile);
@@ -288,8 +293,13 @@ export default function GenieApp() {
           setProfile(null);
           return;
         }
-        const data = (await res.json()) as { user: UserInfo; profile: Profile | null };
+        const data = (await res.json()) as { user: UserInfo | null; profile: Profile | null };
         if (!active) return;
+        if (!data.user) {
+          setUser(null);
+          setProfile(null);
+          return;
+        }
         setUser(data.user);
         setProfile(data.profile);
         setProfileDraft(data.profile);
