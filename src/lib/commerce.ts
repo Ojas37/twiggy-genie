@@ -996,51 +996,75 @@ export async function placeOrder(
 
   const enforceHours = getEnforceHours();
 
-  // Fast idempotent replay check outside the write transaction to reduce lock contention.
-  const [existingConf] = await db
-    .select({ id: confirmations.id, usedAt: confirmations.usedAt })
-    .from(confirmations)
-    .where(
-      and(
-        eq(confirmations.id, confirmationId),
-        eq(confirmations.userId, user.userId)
-      )
-    )
-    .limit(1);
-  if (!existingConf) {
-    throw new CommerceError(
-      "CONFIRMATION_REQUIRED",
-      "Confirmation ID is invalid or does not belong to this user."
-    );
-  }
-  if (existingConf.usedAt) {
-    const replay = await formatOrderReplay(db, user.userId, confirmationId);
-    if (replay) return replay;
-  }
-
   return db.transaction(async (tx) => {
-    const confRows = await tx
-      .select()
+    // Single joined read for confirmation + profile + cart + items + restaurant (replaces 5 sequential SELECTs).
+    const joinedRows = await tx
+      .select({
+        confId: confirmations.id,
+        confCartHash: confirmations.cartHash,
+        confTotal: confirmations.total,
+        confAddress: confirmations.address,
+        confExpiresAt: confirmations.expiresAt,
+        confUsedAt: confirmations.usedAt,
+        profileCity: profiles.city,
+        profileAddress: profiles.address,
+        profileLat: profiles.lat,
+        profileLng: profiles.lng,
+        profileDiet: profiles.diet,
+        profileAllergens: profiles.allergens,
+        profileBudget: profiles.budget,
+        cartId: carts.id,
+        cartRestaurantId: carts.restaurantId,
+        cartSessionAllergens: carts.sessionAllergens,
+        cartMaxTotal: carts.maxTotal,
+        cartVersion: carts.version,
+        itemQuantity: cartItems.quantity,
+        dishId: dishes.id,
+        dishName: dishes.name,
+        dishVegType: dishes.vegType,
+        dishJainFriendly: dishes.jainFriendly,
+        dishSpiceLevel: dishes.spiceLevel,
+        dishAllergens: dishes.allergens,
+        dishPrice: dishes.price,
+        dishPrepMinutes: dishes.prepMinutes,
+        dishRating: dishes.rating,
+        dishRestaurantId: dishes.restaurantId,
+        restId: restaurants.id,
+        restName: restaurants.name,
+        restCity: restaurants.city,
+        restCuisine: restaurants.cuisine,
+        restLat: restaurants.lat,
+        restLng: restaurants.lng,
+        restRating: restaurants.rating,
+        restOpenHours: restaurants.openHours,
+        restIsOpen: restaurants.isOpen,
+        restPriceBand: restaurants.priceBand,
+      })
       .from(confirmations)
+      .innerJoin(profiles, eq(profiles.userId, confirmations.userId))
+      .leftJoin(carts, eq(carts.userId, confirmations.userId))
+      .leftJoin(cartItems, eq(cartItems.cartId, carts.id))
+      .leftJoin(dishes, eq(dishes.id, cartItems.dishId))
+      .leftJoin(restaurants, eq(restaurants.id, dishes.restaurantId))
       .where(
         and(
           eq(confirmations.id, confirmationId),
           eq(confirmations.userId, user.userId)
         )
       )
-      .limit(1);
+      .orderBy(dishes.id);
 
-    if (confRows.length === 0) {
+    if (joinedRows.length === 0) {
       throw new CommerceError(
         "CONFIRMATION_REQUIRED",
         "Confirmation ID is invalid or does not belong to this user."
       );
     }
 
-    const confirmation = confRows[0];
+    const head = joinedRows[0];
 
     // Idempotent replay check MUST precede expiry and cart-hash checks.
-    if (confirmation.usedAt) {
+    if (head.confUsedAt) {
       const replay = await formatOrderReplay(tx, user.userId, confirmationId);
       if (replay) return replay;
       throw new CommerceError(
@@ -1050,34 +1074,90 @@ export async function placeOrder(
     }
 
     const now = new Date();
-    if (isConfirmationExpired(confirmation.expiresAt, now)) {
+    if (isConfirmationExpired(head.confExpiresAt, now)) {
       throw new CommerceError(
         "CONFIRMATION_EXPIRED",
         "This confirmation ID has expired. Please call preview_order again."
       );
     }
 
-    const details = await loadCartDetails(tx, user.userId);
-    const snapshot = buildCartSnapshot(details, enforceHours);
+    const itemRows = joinedRows.filter((r) => r.dishId !== null && r.itemQuantity !== null);
+    const activeRestRow = itemRows[0];
+    const restaurant =
+      activeRestRow && activeRestRow.restId
+        ? toGuardrailRestaurant({
+            id: activeRestRow.restId,
+            name: activeRestRow.restName!,
+            city: activeRestRow.restCity!,
+            cuisine: activeRestRow.restCuisine!,
+            lat: activeRestRow.restLat!,
+            lng: activeRestRow.restLng!,
+            rating: activeRestRow.restRating!,
+            openHours: activeRestRow.restOpenHours!,
+            isOpen: activeRestRow.restIsOpen!,
+            priceBand: activeRestRow.restPriceBand!,
+          })
+        : null;
 
-    if (snapshot.items.length === 0 || !snapshot.restaurant) {
+    if (!head.cartId || itemRows.length === 0 || !restaurant) {
       throw new CommerceError(
         "CONFIRMATION_EXPIRED",
         "Your cart changed since the preview. Please call preview_order again."
       );
     }
 
+    const snapshot = buildCartSnapshot(
+      {
+        profile: {
+          userId: user.userId,
+          city: head.profileCity,
+          address: head.profileAddress,
+          lat: head.profileLat,
+          lng: head.profileLng,
+          diet: head.profileDiet,
+          allergens: head.profileAllergens,
+          budget: head.profileBudget,
+          updatedAt: now,
+        },
+        cart: {
+          id: head.cartId,
+          userId: user.userId,
+          restaurantId: head.cartRestaurantId,
+          sessionAllergens: head.cartSessionAllergens ?? [],
+          maxTotal: head.cartMaxTotal,
+          version: head.cartVersion ?? 1,
+          updatedAt: now,
+        },
+        rows: itemRows.map((r) => ({
+          cartItemId: r.dishId!,
+          quantity: r.itemQuantity!,
+          dishId: r.dishId!,
+          dishName: r.dishName!,
+          vegType: r.dishVegType!,
+          jainFriendly: r.dishJainFriendly!,
+          spiceLevel: r.dishSpiceLevel!,
+          allergens: r.dishAllergens!,
+          price: r.dishPrice!,
+          prepMinutes: r.dishPrepMinutes!,
+          rating: r.dishRating!,
+          restaurantId: r.dishRestaurantId!,
+        })),
+        restaurant,
+      },
+      enforceHours
+    );
+
     const currentHash = computeCartHash({
-      restaurantId: snapshot.restaurant.id,
+      restaurantId: restaurant.id,
       items: snapshot.items.map((i) => ({
         dish_id: i.dish_id,
         quantity: i.quantity,
       })),
       total: snapshot.total,
-      address: details.profile.address,
+      address: head.profileAddress,
     });
 
-    if (currentHash !== confirmation.cartHash) {
+    if (currentHash !== head.confCartHash) {
       throw new CommerceError(
         "CONFIRMATION_EXPIRED",
         "Your cart, total, or delivery address changed after preview_order. Please preview again."
@@ -1089,7 +1169,7 @@ export async function placeOrder(
       throw new CommerceError(first.code, first.reason, 400);
     }
 
-    const budgetCheck = checkBudget(snapshot.total, details.cart.maxTotal);
+    const budgetCheck = checkBudget(snapshot.total, head.cartMaxTotal);
     if (!budgetCheck.ok) {
       throw new CommerceError(budgetCheck.code, budgetCheck.reason, 400);
     }
@@ -1130,24 +1210,14 @@ export async function placeOrder(
       .insert(orders)
       .values({
         userId: user.userId,
-        restaurantId: snapshot.restaurant.id,
+        restaurantId: restaurant.id,
         total: snapshot.total,
-        address: details.profile.address,
+        address: head.profileAddress,
         etaMinutes: snapshot.eta_minutes,
         placedAt: now,
         confirmationId,
       })
       .returning();
-
-    await tx.insert(orderItems).values(
-      snapshot.items.map((item) => ({
-        orderId: createdOrder.id,
-        dishId: item.dish_id,
-        name: item.name,
-        price: item.price,
-        quantity: item.quantity,
-      }))
-    );
 
     const shouldSendEmail =
       !user.isEval &&
@@ -1155,24 +1225,35 @@ export async function placeOrder(
       !user.email!.toLowerCase().endsWith(".test");
     const emailState = shouldSendEmail ? "pending" : "skipped";
 
-    await tx.insert(emailOutbox).values({
-      orderId: createdOrder.id,
-      toEmail: user.email ?? "",
-      state: emailState,
-      attempts: 0,
-    });
-
-    await tx.delete(cartItems).where(eq(cartItems.cartId, details.cart.id));
-    await tx
-      .update(carts)
-      .set({
-        restaurantId: null,
-        sessionAllergens: [],
-        maxTotal: null,
-        version: details.cart.version + 1,
-        updatedAt: now,
-      })
-      .where(eq(carts.id, details.cart.id));
+    // Pipeline the 4 independent writes together instead of awaiting sequentially.
+    await Promise.all([
+      tx.insert(orderItems).values(
+        snapshot.items.map((item) => ({
+          orderId: createdOrder.id,
+          dishId: item.dish_id,
+          name: item.name,
+          price: item.price,
+          quantity: item.quantity,
+        }))
+      ),
+      tx.insert(emailOutbox).values({
+        orderId: createdOrder.id,
+        toEmail: user.email ?? "",
+        state: emailState,
+        attempts: 0,
+      }),
+      tx.delete(cartItems).where(eq(cartItems.cartId, head.cartId)),
+      tx
+        .update(carts)
+        .set({
+          restaurantId: null,
+          sessionAllergens: [],
+          maxTotal: null,
+          version: (head.cartVersion ?? 1) + 1,
+          updatedAt: now,
+        })
+        .where(eq(carts.id, head.cartId)),
+    ]);
 
     return {
       order_id: createdOrder.id,
@@ -1180,7 +1261,7 @@ export async function placeOrder(
       total: createdOrder.total,
       eta_minutes: createdOrder.etaMinutes,
       address: createdOrder.address,
-      restaurant: snapshot.restaurant,
+      restaurant,
       items: snapshot.items.map((i) => ({
         dish_id: i.dish_id,
         name: i.name,
