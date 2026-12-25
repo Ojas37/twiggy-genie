@@ -63,6 +63,27 @@ describe("checkPlaceOrderGate", () => {
     });
   });
 
+  it("blocks same-turn preview_order + place_order even when user typed 'yes'", () => {
+    expect(
+      checkPlaceOrderGate("yes", "conf-new", normalPreview, null)
+    ).toMatchObject({
+      allowed: false,
+      code: "CONFIRMATION_REQUIRED",
+    });
+    expect(
+      checkPlaceOrderGate("yes", "conf-1", normalPreview, "conf-other")
+    ).toMatchObject({
+      allowed: false,
+      code: "CONFIRMATION_REQUIRED",
+    });
+    expect(
+      checkPlaceOrderGate("yes", "conf-1", normalPreview, "conf-1")
+    ).toEqual({
+      allowed: true,
+      confirmHighValue: false,
+    });
+  });
+
   it("unlocks normal preview on first explicit yes", () => {
     expect(checkPlaceOrderGate("yes, place it", "conf-1", normalPreview)).toEqual({
       allowed: true,

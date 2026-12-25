@@ -69,7 +69,8 @@ export type ApprovalGateDecision =
 export function checkPlaceOrderGate(
   latestUserMessage: string,
   requestedConfirmationId: string,
-  pending: PendingPreview | null
+  pending: PendingPreview | null,
+  turnInitialConfirmationId?: string | null
 ): ApprovalGateDecision {
   if (!pending || pending.confirmation_id !== requestedConfirmationId) {
     return {
@@ -77,6 +78,21 @@ export function checkPlaceOrderGate(
       code: "CONFIRMATION_REQUIRED",
       reason:
         "Show the preview_order summary to the user first and wait for their explicit yes before placing the order.",
+      nextPendingPreview: pending,
+    };
+  }
+
+  // Never allow placing an order using a preview generated in the SAME turn —
+  // the user must see the preview first and approve in a follow-up message.
+  if (
+    turnInitialConfirmationId !== undefined &&
+    requestedConfirmationId !== turnInitialConfirmationId
+  ) {
+    return {
+      allowed: false,
+      code: "CONFIRMATION_REQUIRED",
+      reason:
+        "A new preview was just created in this turn. Show it to the user and wait for their explicit yes in the next message before calling place_order.",
       nextPendingPreview: pending,
     };
   }

@@ -212,6 +212,7 @@ export async function POST(req: NextRequest) {
   }
 
   let pendingPreview = extractPendingPreview(historyRows);
+  const turnInitialConfirmationId = pendingPreview?.confirmation_id ?? null;
   const lastOfferedOptions = extractLastOfferedOptions(historyRows);
   const resolvedOption = resolveNumberedOption(
     latestUserMessage,
@@ -508,7 +509,8 @@ Current signed-in user context (authoritative; enforced in code):
                 const decision = checkPlaceOrderGate(
                   latestUserMessage,
                   args.confirmation_id,
-                  pendingPreview
+                  pendingPreview,
+                  turnInitialConfirmationId
                 );
                 if (!decision.allowed) {
                   pendingPreview = decision.nextPendingPreview;
