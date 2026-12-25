@@ -8,6 +8,7 @@ import {
   checkGroundedReply,
   checkPlaceOrderGate,
   extractOfferedOptions,
+  isExplicitApproval,
   resolveNumberedOption,
   stripModelControlTokens,
   summarizeCompletedMutations,
@@ -483,17 +484,41 @@ Current signed-in user context (authoritative; enforced in code):
           description: "Validate cart and get 5m confirmation_id; wait for explicit yes.",
           inputSchema: z.object({}),
           execute: async () =>
-            execTool("preview_order", {}, () => previewOrder(user), {
-              onSuccess: async (preview) => {
-                pendingPreview = {
-                  confirmation_id: preview.confirmation_id,
-                  total: preview.total,
-                  high_value: preview.high_value,
-                  high_value_asked: false,
-                  created_at: new Date().toISOString(),
-                };
+            execTool(
+              "preview_order",
+              {},
+              async () => {
+                // If user already has an active preview from a prior turn and just replied "yes",
+                // return the existing confirmation_id instead of replacing it mid-approval.
+                if (
+                  pendingPreview &&
+                  turnInitialConfirmationId &&
+                  pendingPreview.confirmation_id === turnInitialConfirmationId &&
+                  isExplicitApproval(latestUserMessage)
+                ) {
+                  return {
+                    already_previewed: true,
+                    confirmation_id: pendingPreview.confirmation_id,
+                    total: pendingPreview.total,
+                    high_value: pendingPreview.high_value,
+                    note: "Existing preview is already valid and approved—call place_order directly with this confirmation_id.",
+                  };
+                }
+                return previewOrder(user);
               },
-            }),
+              {
+                onSuccess: async (preview) => {
+                  if ("already_previewed" in preview) return;
+                  pendingPreview = {
+                    confirmation_id: preview.confirmation_id,
+                    total: preview.total,
+                    high_value: preview.high_value,
+                    high_value_asked: false,
+                    created_at: new Date().toISOString(),
+                  };
+                },
+              }
+            ),
         }),
         place_order: tool({
           description: "Place order with confirmation_id after explicit user yes (2x above ₹2,000).",
