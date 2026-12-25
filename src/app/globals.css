@@ -113,14 +113,14 @@ body {
 }
 
 .tg-btn-primary {
-  background-color: var(--tg-brand);
+  background-color: var(--tg-brand-hover); /* orange-700 — 5.18:1 AA contrast with white text */
   color: #ffffff;
-  border: 1px solid var(--tg-brand);
+  border: 1px solid var(--tg-brand-hover);
 }
 
 .tg-btn-primary:hover:not(:disabled) {
-  background-color: var(--tg-brand-hover);
-  border-color: var(--tg-brand-hover);
+  background-color: #9a3412; /* orange-800 */
+  border-color: #9a3412;
 }
 
 .tg-btn-secondary {

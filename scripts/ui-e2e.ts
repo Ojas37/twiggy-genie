@@ -203,7 +203,7 @@ async function runScenarios(browser: Browser) {
     attachConsoleWatch(page, "S1");
     const email = `s1-${Date.now()}@e2e.test`;
     await page.goto(BASE_URL, { waitUntil: "networkidle" });
-    await page.getByRole("button", { name: "Sign up" }).first().click();
+    await page.getByRole("tab", { name: "Sign up" }).click();
     await page.getByPlaceholder("you@example.com").fill(email);
     await page.getByPlaceholder("Min 8 characters").fill("e2e-password-123");
     await page.locator("select").nth(0).selectOption("Mumbai");
