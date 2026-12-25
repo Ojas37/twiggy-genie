@@ -7,6 +7,7 @@ import {
   verifySessionValue,
 } from "../src/lib/auth";
 import { checkRateLimit, resetRateLimits } from "../src/lib/rate-limit";
+import { acquireUserChatLock, releaseUserChatLock } from "../src/lib/llm";
 
 describe("session cookie signing", () => {
   beforeEach(() => {
@@ -73,5 +74,17 @@ describe("rate limiter", () => {
     expect(blocked.allowed).toBe(false);
     expect(blocked.retryAfterSeconds).toBe(1);
     expect(checkRateLimit("k", 2, 1000, 1001).allowed).toBe(true);
+  });
+});
+
+describe("per-user chat concurrency guard", () => {
+  it("allows one in-flight chat request per user until released", () => {
+    expect(acquireUserChatLock("u-1")).toBe(true);
+    expect(acquireUserChatLock("u-1")).toBe(false);
+    expect(acquireUserChatLock("u-2")).toBe(true);
+    releaseUserChatLock("u-1");
+    expect(acquireUserChatLock("u-1")).toBe(true);
+    releaseUserChatLock("u-1");
+    releaseUserChatLock("u-2");
   });
 });

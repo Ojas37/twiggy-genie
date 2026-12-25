@@ -178,6 +178,7 @@ export default function GenieApp() {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [input, setInput] = useState("");
   const [sending, setSending] = useState(false);
+  const [retryStatus, setRetryStatus] = useState<string | null>(null);
   const [bannerError, setBannerError] = useState<string | null>(null);
   const endRef = useRef<HTMLDivElement | null>(null);
   const msgSeqRef = useRef(0);
@@ -446,6 +447,7 @@ export default function GenieApp() {
     if (!message || sending) return;
 
     setBannerError(null);
+    setRetryStatus(null);
     setInput("");
     setSending(true);
     setPreview(null);
@@ -510,7 +512,10 @@ export default function GenieApp() {
             chat_id?: string;
           };
 
-          if (ev.type === "text" && ev.delta) {
+          if (ev.type === "status" && ev.message) {
+            setRetryStatus(ev.message);
+          } else if (ev.type === "text" && ev.delta) {
+            setRetryStatus(null);
             setMessages((prev) =>
               prev.map((m) =>
                 m.id === assistantId
@@ -572,6 +577,7 @@ export default function GenieApp() {
       setBannerError("Network interruption while streaming reply. Please retry.");
     } finally {
       setSending(false);
+      setRetryStatus(null);
     }
   };
 
@@ -1087,7 +1093,10 @@ export default function GenieApp() {
                           : "bg-stone-100 text-stone-900"
                       }`}
                     >
-                      {m.content || (sending ? "Thinking..." : "")}
+                      {m.content ||
+                        (sending && m.id === messages[messages.length - 1]?.id
+                          ? retryStatus ?? "Thinking..."
+                          : "")}
                     </div>
                   </div>
                 ))}

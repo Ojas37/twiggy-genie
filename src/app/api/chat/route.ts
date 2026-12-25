@@ -1,4 +1,3 @@
-import { createGroq } from "@ai-sdk/groq";
 import { stepCountIs, streamText, tool, type ModelMessage } from "ai";
 import { asc, desc, eq } from "drizzle-orm";
 import { type NextRequest } from "next/server";
@@ -26,6 +25,12 @@ import {
 import { CommerceError } from "@/lib/commerce-math";
 import { sendOrderConfirmationEmail } from "@/lib/email";
 import { GENIE_SYSTEM_PROMPT } from "@/lib/genie-prompt";
+import {
+  acquireUserChatLock,
+  buildLlmCandidates,
+  releaseUserChatLock,
+  type LlmCandidate,
+} from "@/lib/llm";
 import { logToolCall } from "@/lib/logger";
 import { checkRateLimit } from "@/lib/rate-limit";
 
@@ -142,30 +147,46 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  const apiKey = process.env.LLM_API_KEY;
-  if (!apiKey || apiKey.includes("replace_with")) {
+  const candidates = buildLlmCandidates();
+  if (candidates.length === 0) {
     return new Response(
       JSON.stringify({
-        error: "Groq LLM_API_KEY is not configured in .env yet.",
+        error:
+          "No LLM provider key is configured. Set LLM_API_KEY, GEMINI_API_KEY, or OPENROUTER_API_KEY.",
       }),
       { status: 503 }
     );
   }
 
-  const modelName = process.env.LLM_MODEL || "openai/gpt-oss-120b";
-  const fallbackModelName = process.env.LLM_FALLBACK_MODEL || "qwen/qwen3.8-27b";
+  if (!acquireUserChatLock(user.userId)) {
+    return new Response(
+      JSON.stringify({
+        error:
+          "Genie is still replying to your previous message. Please wait a moment and try again.",
+      }),
+      { status: 429, headers: { "Retry-After": "3" } }
+    );
+  }
+
   const latestUserMessage = parsed.data.message;
 
-  const chat = await getOrCreateChat(user.userId, parsed.data.chat_id);
-  const historyRows = await db
-    .select({
-      role: messages.role,
-      content: messages.content,
-      toolCalls: messages.toolCalls,
-    })
-    .from(messages)
-    .where(eq(messages.chatId, chat.id))
-    .orderBy(asc(messages.createdAt));
+  let chat: Awaited<ReturnType<typeof getOrCreateChat>>;
+  let historyRows: Array<{ role: string; content: string; toolCalls: unknown }>;
+  try {
+    chat = await getOrCreateChat(user.userId, parsed.data.chat_id);
+    historyRows = await db
+      .select({
+        role: messages.role,
+        content: messages.content,
+        toolCalls: messages.toolCalls,
+      })
+      .from(messages)
+      .where(eq(messages.chatId, chat.id))
+      .orderBy(asc(messages.createdAt));
+  } catch (err) {
+    releaseUserChatLock(user.userId);
+    throw err;
+  }
 
   let pendingPreview = extractPendingPreview(historyRows);
 
@@ -222,7 +243,6 @@ Current signed-in user context (authoritative; enforced in code):
   }));
   priorMessages.push({ role: "user", content: latestUserMessage });
 
-  const groq = createGroq({ apiKey });
   const encoder = new TextEncoder();
 
   const stream = new ReadableStream({
@@ -527,9 +547,9 @@ Current signed-in user context (authoritative; enforced in code):
       };
 
       try {
-        const tryModel = async (targetModel: string) => {
+        const tryModel = async (candidate: LlmCandidate) => {
           const result = streamText({
-            model: groq(targetModel),
+            model: candidate.model,
             system: systemContext,
             messages: priorMessages,
             tools,
@@ -556,12 +576,16 @@ Current signed-in user context (authoritative; enforced in code):
           }
         };
 
-        const candidates = [
-          ...new Set([modelName, fallbackModelName, "openai/gpt-oss-20b"]),
-        ].filter(Boolean);
         let lastErr: unknown;
         let succeeded = false;
-        for (const candidate of candidates) {
+        for (let i = 0; i < candidates.length; i += 1) {
+          const candidate = candidates[i];
+          if (i > 0) {
+            emit({
+              type: "status",
+              message: `Model busy, retrying on ${candidate.provider} (${candidate.id})...`,
+            });
+          }
           try {
             await tryModel(candidate);
             succeeded = true;
@@ -611,6 +635,7 @@ Current signed-in user context (authoritative; enforced in code):
           .set({ updatedAt: new Date() })
           .where(eq(chats.id, chat.id));
         emit({ type: "done", chat_id: chat.id });
+        releaseUserChatLock(user.userId);
         controller.close();
       }
     },
