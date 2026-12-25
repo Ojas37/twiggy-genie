@@ -98,7 +98,7 @@ export function createMcpServer(
     "search_restaurants",
     {
       description:
-        "Search restaurants and safe matching dishes in the user's city. Always respects the user's diet, allergens, and closed-restaurant rules. Never includes untrusted restaurant descriptions.",
+        "Search safe dishes in the user's city (enforces diet/allergens/open; no descriptions). Omit diet/spicy from query.",
       inputSchema: {
         query: z.string().max(100).optional(),
         cuisine: z.string().max(60).optional(),
@@ -118,7 +118,7 @@ export function createMcpServer(
     "get_menu",
     {
       description:
-        "Get a restaurant's menu with dish prices, spice levels (0-5), allergens, ETA, and whether each dish is allowed or blocked for this user.",
+        "Get menu with dish_id, price, spice (0-5), allergens, ETA, allowed/blocked.",
       inputSchema: {
         restaurant_id: z.string().min(1).max(32),
         exclude_allergens: z.array(z.string().min(1).max(40)).max(20).optional(),
@@ -132,7 +132,7 @@ export function createMcpServer(
     "add_to_cart",
     {
       description:
-        "Add a dish to the user's cart by exact dish_id (dish names can repeat with different prices). Enforces diet, allergens, closed-restaurant, single-restaurant, and budget caps in code. Adding session exclude_allergens only adds restrictions.",
+        "Add by exact dish_id. Code enforces diet, allergens, open, single-restaurant, and budget caps. exclude_allergens only adds restrictions.",
       inputSchema: {
         dish_id: z.string().min(1).max(32),
         quantity: z.number().int().min(1).max(100),
@@ -148,8 +148,7 @@ export function createMcpServer(
   server.registerTool(
     "view_cart",
     {
-      description:
-        "View the current user's cart items, quantities, prices, total, ETA, active limits, and any warnings.",
+      description: "View cart items, total, ETA, limits, warnings.",
     },
     async () => runTool(user, "view_cart", () => viewCart(user), source)
   );
@@ -158,7 +157,7 @@ export function createMcpServer(
     "preview_order",
     {
       description:
-        "Re-validate the cart and generate a single-use confirmation_id valid for 5 minutes. Always show the preview (items, total, address, ETA, high_value flag) and ask the user for explicit approval before calling place_order.",
+        "Validate cart and return a 5m single-use confirmation_id. Show summary and get explicit user approval before place_order.",
     },
     async () => runTool(user, "preview_order", () => previewOrder(user), source)
   );
@@ -167,7 +166,7 @@ export function createMcpServer(
     "place_order",
     {
       description:
-        "Place an order using a valid, unexpired confirmation_id from preview_order. Only call this AFTER the user has explicitly confirmed the preview. Orders above ₹2,000 also require confirm_high_value: true after a second confirmation from the user. Retrying the same confirmation_id returns the original order.",
+        "Place order with confirmation_id from preview_order AFTER explicit user yes. Above ₹2,000 requires confirm_high_value: true after 2nd yes. Idempotent.",
       inputSchema: {
         confirmation_id: z.string().min(1).max(128),
         confirm_high_value: z.boolean().optional(),
@@ -199,8 +198,7 @@ export function createMcpServer(
   server.registerTool(
     "track_order",
     {
-      description:
-        "Track an order's live lifecycle status, timeline, and ETA. Omit order_id to track the user's most recent order.",
+      description: "Track order status, timeline, ETA (omit order_id for latest).",
       inputSchema: {
         order_id: z.string().uuid().optional(),
       },
@@ -212,8 +210,7 @@ export function createMcpServer(
   server.registerTool(
     "cancel_order",
     {
-      description:
-        "Cancel an order. Allowed only while the order is PLACED or ACCEPTED.",
+      description: "Cancel order (PLACED or ACCEPTED only).",
       inputSchema: {
         order_id: z.string().uuid(),
       },
@@ -228,7 +225,7 @@ export function createMcpServer(
     "update_cart_item",
     {
       description:
-        "Update quantity (0 removes), or atomically replace a cart item with replace_with_dish_id. Runs the same guardrails as add_to_cart; if blocked, the cart stays unchanged. Voids any previous confirmation_id.",
+        "Set qty (0 removes) or swap via replace_with_dish_id; same guardrails. Voids confirmation_id.",
       inputSchema: {
         dish_id: z.string().min(1).max(32),
         quantity: z.number().int().min(0).max(100).optional(),
@@ -244,8 +241,7 @@ export function createMcpServer(
   server.registerTool(
     "get_order_history",
     {
-      description:
-        "Read the signed-in user's past orders with a still_safe flag indicating whether each dish passes current safety and availability rules.",
+      description: "Past orders with still_safe flags per dish.",
       inputSchema: {
         restaurant_id: z.string().min(1).max(32).optional(),
         limit: z.number().int().min(1).max(50).optional(),
@@ -258,8 +254,7 @@ export function createMcpServer(
   server.registerTool(
     "get_profile",
     {
-      description:
-        "Read the signed-in user's diet, allergens, budget, and city. Read-only; never returns email or street address.",
+      description: "Read diet, allergens, budget, city (no email/address).",
     },
     async () =>
       runTool(

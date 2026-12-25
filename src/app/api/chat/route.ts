@@ -349,8 +349,7 @@ Current signed-in user context (authoritative; enforced in code):
 
       const tools = {
         search_restaurants: tool({
-          description:
-            "Search restaurants and safe matching dishes in the user's city. Respects diet, allergens, and closed-restaurant rules.",
+          description: "Search safe city dishes (auto-enforces diet/allergens/open). Omit diet/spicy from query.",
           inputSchema: z.object({
             query: z.string().max(100).nullish(),
             cuisine: z.string().max(60).nullish(),
@@ -367,8 +366,7 @@ Current signed-in user context (authoritative; enforced in code):
             ),
         }),
         get_menu: tool({
-          description:
-            "Get a restaurant's menu with dish_id, price, spice (0-5), allergens, ETA, and allowed/blocked reasons.",
+          description: "Get menu with dish_id, price, spice (0-5), allergens, ETA, allowed.",
           inputSchema: z.object({
             restaurant_id: z.string().min(1).max(32),
             exclude_allergens: z.array(z.string().min(1).max(40)).max(20).nullish(),
@@ -382,8 +380,7 @@ Current signed-in user context (authoritative; enforced in code):
             ),
         }),
         add_to_cart: tool({
-          description:
-            "Add a dish by exact dish_id to the cart. Enforces all guardrails in code. Voids any previous preview confirmation.",
+          description: "Add by exact dish_id. Code enforces guardrails; voids prior preview.",
           inputSchema: z.object({
             dish_id: z.string().min(1).max(32),
             quantity: z.number().int().min(1).max(100),
@@ -412,8 +409,7 @@ Current signed-in user context (authoritative; enforced in code):
             ),
         }),
         update_cart_item: tool({
-          description:
-            "Update quantity (0 removes) or swap a dish using replace_with_dish_id. Voids any previous preview confirmation.",
+          description: "Set quantity (0 removes) or swap dish. Voids prior preview.",
           inputSchema: z.object({
             dish_id: z.string().min(1).max(32),
             quantity: z.number().int().min(0).max(100).nullish(),
@@ -442,7 +438,7 @@ Current signed-in user context (authoritative; enforced in code):
             ),
         }),
         view_cart: tool({
-          description: "View current cart items, total, ETA, limits, and warnings.",
+          description: "View cart items, total, ETA, limits, warnings.",
           inputSchema: z.object({}),
           execute: async () =>
             execTool("view_cart", {}, () => viewCart(user), {
@@ -450,8 +446,7 @@ Current signed-in user context (authoritative; enforced in code):
             }),
         }),
         preview_order: tool({
-          description:
-            "Validate cart and return a 5-minute single-use confirmation_id. Show the summary and wait for explicit user approval.",
+          description: "Validate cart and get 5m confirmation_id; wait for explicit yes.",
           inputSchema: z.object({}),
           execute: async () =>
             execTool("preview_order", {}, () => previewOrder(user), {
@@ -467,8 +462,7 @@ Current signed-in user context (authoritative; enforced in code):
             }),
         }),
         place_order: tool({
-          description:
-            "Place an order using confirmation_id from preview_order. Server unlocks this ONLY when the user's message explicitly approves the exact preview (and twice above ₹2,000).",
+          description: "Place order with confirmation_id after explicit user yes (2x above ₹2,000).",
           inputSchema: z.object({
             confirmation_id: z.string().min(1).max(128),
             confirm_high_value: z.boolean().optional(),
@@ -509,8 +503,7 @@ Current signed-in user context (authoritative; enforced in code):
             ),
         }),
         track_order: tool({
-          description:
-            "Track an order's status, timeline, and ETA. Omit order_id for latest order.",
+          description: "Track order status/ETA (omit order_id for latest).",
           inputSchema: z.object({
             order_id: z.string().uuid().optional(),
           }),
@@ -518,8 +511,7 @@ Current signed-in user context (authoritative; enforced in code):
             execTool("track_order", args, () => trackOrder(user, args.order_id)),
         }),
         cancel_order: tool({
-          description:
-            "Cancel an order (allowed only while PLACED or ACCEPTED).",
+          description: "Cancel order (PLACED or ACCEPTED only).",
           inputSchema: z.object({
             order_id: z.string().uuid(),
           }),
@@ -529,8 +521,7 @@ Current signed-in user context (authoritative; enforced in code):
             }),
         }),
         get_order_history: tool({
-          description:
-            "Read past orders with still_safe flags for reordering.",
+          description: "Past orders with still_safe flags.",
           inputSchema: z.object({
             restaurant_id: z.string().min(1).max(32).optional(),
             limit: z.number().int().min(1).max(50).optional(),
@@ -539,8 +530,7 @@ Current signed-in user context (authoritative; enforced in code):
             execTool("get_order_history", args, () => getOrderHistory(user, args)),
         }),
         get_profile: tool({
-          description:
-            "Read the user's diet, allergens, budget, and city (no email or street address).",
+          description: "Read diet, allergens, budget, city.",
           inputSchema: z.object({}),
           execute: async () =>
             execTool("get_profile", {}, async () => {
