@@ -15,6 +15,13 @@
       "when": 1798207544795,
       "tag": "0001_grey_ghost_rider",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1798208384702,
+      "tag": "0002_big_moon_knight",
+      "breakpoints": true
     }
   ]
 }

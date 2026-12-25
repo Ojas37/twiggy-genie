@@ -1,6 +1,9 @@
 import { createGroq } from "@ai-sdk/groq";
 import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
 import type { LanguageModel } from "ai";
+import { and, eq, isNull, lte, or } from "drizzle-orm";
+import { db } from "@/db";
+import { users } from "@/db/schema";
 
 export interface LlmCandidate {
   id: string;
@@ -8,16 +11,56 @@ export interface LlmCandidate {
   model: LanguageModel;
 }
 
-const activeChats = new Set<string>();
+export const CHAT_LOCK_TIMEOUT_MS = 60_000;
 
-export function acquireUserChatLock(userId: string): boolean {
-  if (activeChats.has(userId)) return false;
-  activeChats.add(userId);
+const activeChats = new Map<string, number>();
+
+export function acquireMemoryChatLock(
+  userId: string,
+  nowMs = Date.now(),
+  ttlMs = CHAT_LOCK_TIMEOUT_MS
+): boolean {
+  const lockedUntil = activeChats.get(userId);
+  if (lockedUntil !== undefined && lockedUntil > nowMs) return false;
+  activeChats.set(userId, nowMs + ttlMs);
   return true;
 }
 
-export function releaseUserChatLock(userId: string): void {
+export function releaseMemoryChatLock(userId: string): void {
   activeChats.delete(userId);
+}
+
+/**
+ * DB-backed per-user chat lock with a 60s expiring lease so it works across
+ * Vercel serverless instances and self-heals if a request crashes.
+ */
+export async function acquireUserChatLock(
+  userId: string,
+  now = new Date()
+): Promise<boolean> {
+  const expiresAt = new Date(now.getTime() + CHAT_LOCK_TIMEOUT_MS);
+  const claimed = await db
+    .update(users)
+    .set({ chatLockedUntil: expiresAt })
+    .where(
+      and(
+        eq(users.id, userId),
+        or(isNull(users.chatLockedUntil), lte(users.chatLockedUntil, now))
+      )
+    )
+    .returning({ id: users.id });
+  return claimed.length > 0;
+}
+
+export async function releaseUserChatLock(userId: string): Promise<void> {
+  try {
+    await db
+      .update(users)
+      .set({ chatLockedUntil: null })
+      .where(eq(users.id, userId));
+  } catch {
+    // Lease expires automatically after CHAT_LOCK_TIMEOUT_MS.
+  }
 }
 
 export function isAnyLlmConfigured(): boolean {

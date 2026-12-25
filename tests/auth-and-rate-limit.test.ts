@@ -7,7 +7,11 @@ import {
   verifySessionValue,
 } from "../src/lib/auth";
 import { checkRateLimit, resetRateLimits } from "../src/lib/rate-limit";
-import { acquireUserChatLock, releaseUserChatLock } from "../src/lib/llm";
+import {
+  acquireMemoryChatLock,
+  CHAT_LOCK_TIMEOUT_MS,
+  releaseMemoryChatLock,
+} from "../src/lib/llm";
 
 describe("session cookie signing", () => {
   beforeEach(() => {
@@ -78,13 +82,15 @@ describe("rate limiter", () => {
 });
 
 describe("per-user chat concurrency guard", () => {
-  it("allows one in-flight chat request per user until released", () => {
-    expect(acquireUserChatLock("u-1")).toBe(true);
-    expect(acquireUserChatLock("u-1")).toBe(false);
-    expect(acquireUserChatLock("u-2")).toBe(true);
-    releaseUserChatLock("u-1");
-    expect(acquireUserChatLock("u-1")).toBe(true);
-    releaseUserChatLock("u-1");
-    releaseUserChatLock("u-2");
+  it("allows one in-flight chat request per user until released or 60s timeout expires", () => {
+    expect(acquireMemoryChatLock("u-1", 1000)).toBe(true);
+    expect(acquireMemoryChatLock("u-1", 1000 + CHAT_LOCK_TIMEOUT_MS - 1)).toBe(false);
+    expect(acquireMemoryChatLock("u-2", 2000)).toBe(true);
+    // Crashed request self-heals after 60s TTL.
+    expect(acquireMemoryChatLock("u-1", 1000 + CHAT_LOCK_TIMEOUT_MS)).toBe(true);
+    releaseMemoryChatLock("u-1");
+    expect(acquireMemoryChatLock("u-1", 1000 + CHAT_LOCK_TIMEOUT_MS)).toBe(true);
+    releaseMemoryChatLock("u-1");
+    releaseMemoryChatLock("u-2");
   });
 });

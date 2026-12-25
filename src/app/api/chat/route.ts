@@ -162,7 +162,7 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  if (!acquireUserChatLock(user.userId)) {
+  if (!(await acquireUserChatLock(user.userId))) {
     return new Response(
       JSON.stringify({
         error:
@@ -188,7 +188,7 @@ export async function POST(req: NextRequest) {
       .where(eq(messages.chatId, chat.id))
       .orderBy(asc(messages.createdAt));
   } catch (err) {
-    releaseUserChatLock(user.userId);
+    await releaseUserChatLock(user.userId);
     throw err;
   }
 
@@ -679,7 +679,7 @@ Current signed-in user context (authoritative; enforced in code):
           .set({ updatedAt: new Date() })
           .where(eq(chats.id, chat.id));
         emit({ type: "done", chat_id: chat.id });
-        releaseUserChatLock(user.userId);
+        await releaseUserChatLock(user.userId);
         resolveEmailQueue(queuedOrderEmailIds);
         controller.close();
       }

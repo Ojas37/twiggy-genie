@@ -1,0 +1,1 @@
+ALTER TABLE "users" ADD COLUMN "chat_locked_until" timestamp with time zone;
