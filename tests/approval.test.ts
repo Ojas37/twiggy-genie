@@ -2,7 +2,9 @@ import { describe, expect, it } from "vitest";
 import {
   checkGroundedReply,
   checkPlaceOrderGate,
+  extractOfferedOptions,
   isExplicitApproval,
+  resolveNumberedOption,
   stripModelControlTokens,
   summarizeCompletedMutations,
   type PendingPreview,
@@ -96,25 +98,114 @@ describe("groundedness and fallback summary guards", () => {
       checkGroundedReply("Added: Pani Puri (D2721) × 1\nConfirmation ID: PRV-1234", [
         { name: "search_restaurants", ok: true },
       ])
-    ).toContain("preview confirmation");
+    ).toContain("confirmation ID");
 
     expect(
       checkGroundedReply("I've added D2721 to your cart.", [
         { name: "search_restaurants", ok: true },
       ])
-    ).toContain("No item was actually added");
+    ).toContain("No matching change");
 
     expect(
       checkGroundedReply("Your order has been placed!", [
         { name: "preview_order", ok: true },
       ])
-    ).toContain("did not place an order");
+    ).toContain("not been placed");
 
     expect(
       checkGroundedReply("Your order has been placed!", [
         { name: "place_order", ok: true },
       ])
     ).toBeNull();
+  });
+
+  it("blocks 12+ ungrounded cart/cancel/order claims including Hinglish and mismatches", () => {
+    const cartCtx = {
+      realCart: {
+        items: [{ dish_id: "D1815", name: "Kadai Paneer (Regular)", quantity: 1, price: 272 }],
+        total: 272,
+      },
+      latestError: { code: "OVER_BUDGET", reason: "Projected total ₹409 exceeds ₹300." },
+    };
+
+    const ungroundedClaims = [
+      "Replaced in your cart (Tadka Cafe 73) — 1× Kadai Paneer (Mild) (D1823, ₹296)",
+      "Swapped D1815 for D1823!",
+      "Removed D1815 from your cart.",
+      "Updated Paneer Butter Masala (Large) [D1819] to quantity 2.",
+      "Changed your dish to D1816.",
+      "Added D1816 to your cart.",
+      "I've put D1823 in your cart.",
+      "Your cart now has D1823.",
+      "Set to 2 items of D1815.",
+      "Maine D1815 ko D1823 se badal diya.",
+      "D1815 hata diya aapke cart se.",
+      "D1823 add kar diya cart mein.",
+      "Order has been cancelled.",
+    ];
+
+    for (const claim of ungroundedClaims) {
+      const res = checkGroundedReply(
+        claim,
+        [],
+        { ...cartCtx, userMessage: claim }
+      );
+      expect(res, `Expected grounding block for: ${claim}`).not.toBeNull();
+    }
+
+    // Truthful Hinglish fallback includes real cart & error
+    const hiFallback = checkGroundedReply(
+      "Maine badal diya D1823!",
+      [{ name: "update_cart_item", ok: false, output: { error: { code: "OVER_BUDGET", reason: "Projected total ₹409 exceeds ₹300." } } }],
+      { ...cartCtx, userMessage: "2 ko badal do" }
+    );
+    expect(hiFallback).toContain("OVER_BUDGET");
+    expect(hiFallback).toContain("D1815");
+    expect(hiFallback).toContain("cart");
+
+    // Dish ID mismatch against a successful tool output is caught
+    const idMismatch = checkGroundedReply(
+      "Replaced with D1823 in your cart.",
+      [{ name: "update_cart_item", ok: true, output: { items: [{ dish_id: "D1815", quantity: 1 }] } }],
+      cartCtx
+    );
+    expect(idMismatch).toContain("No matching change");
+
+    // Quantity mismatch against a successful tool output is caught
+    const qtyMismatch = checkGroundedReply(
+      "Updated [D1819] to quantity 2.",
+      [{ name: "update_cart_item", ok: true, output: { items: [{ dish_id: "D1819", quantity: 1 }] } }]
+    );
+    expect(qtyMismatch).toContain("No matching change");
+
+    // Valid matching swap passes
+    expect(
+      checkGroundedReply(
+        "Replaced with D1819 × 1.",
+        [{ name: "update_cart_item", ok: true, output: { items: [{ dish_id: "D1819", quantity: 1 }] } }]
+      )
+    ).toBeNull();
+
+    // Valid honest negative reply passes
+    expect(
+      checkGroundedReply("I couldn't replace D1815 because of your ₹300 limit.", [])
+    ).toBeNull();
+  });
+
+  it("extracts and resolves numbered options including English and Hinglish ordinals", () => {
+    const offered = extractOfferedOptions(
+      "Options:\n1. Keep Kadai Paneer (Regular) (D1815, ₹272)\n2. Replace with Paneer Butter Masala (Large) [D1819] ₹272"
+    );
+    expect(offered).toHaveLength(2);
+    expect(offered[0].dish_id).toBe("D1815");
+    expect(offered[1].dish_id).toBe("D1819");
+
+    expect(resolveNumberedOption("2", offered)?.dish_id).toBe("D1819");
+    expect(resolveNumberedOption("the second one", offered)?.dish_id).toBe("D1819");
+    expect(resolveNumberedOption("doosra", offered)?.dish_id).toBe("D1819");
+    expect(resolveNumberedOption("first", offered)?.dish_id).toBe("D1815");
+    expect(resolveNumberedOption("pehla", offered)?.dish_id).toBe("D1815");
+    expect(resolveNumberedOption("9", offered)).toBeNull();
   });
 
   it("builds truthful continuation summaries when a mutating tool succeeded before a rate limit", () => {

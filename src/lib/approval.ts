@@ -103,46 +103,287 @@ export function checkPlaceOrderGate(
   return { allowed: true, confirmHighValue: pending.high_value };
 }
 
+export interface OfferedOption {
+  index: number;
+  dish_id: string;
+  label: string;
+}
+
+export interface GroundingContext {
+  realCart?: {
+    items: Array<{
+      dish_id: string;
+      name: string;
+      quantity: number;
+      price: number;
+    }>;
+    total: number;
+  } | null;
+  latestError?: { code: string; reason: string } | null;
+  userMessage?: string;
+}
+
+export interface GroundingTrace {
+  name: string;
+  ok: boolean;
+  output?: unknown;
+}
+
+const HINGLISH_RE =
+  /\b(kar do|kardo|haan|nahi|mat|mera|meri|badal|hata|daal|nikal|pehla|pahla|doosra|dusra|teesra|kam|teekha|aur|ek|do|bhai|yaar|chahiye)\b/i;
+
+function isHinglish(text?: string): boolean {
+  return Boolean(text && HINGLISH_RE.test(text));
+}
+
+function formatCartShort(
+  realCart: GroundingContext["realCart"],
+  hinglish: boolean
+): string {
+  if (!realCart || realCart.items.length === 0) {
+    return hinglish ? "Aapka cart abhi khaali hai." : "Your cart is currently empty.";
+  }
+  const items = realCart.items
+    .map((i) => `${i.quantity}× ${i.name} (${i.dish_id}, ₹${i.price})`)
+    .join(", ");
+  return hinglish
+    ? `Aapke cart mein abhi hai: ${items} · Total ₹${realCart.total}.`
+    : `Your cart currently has: ${items} · Total ₹${realCart.total}.`;
+}
+
+function buildTruthfulFallback(
+  action: "cart" | "order" | "cancel" | "preview",
+  ctx: GroundingContext | undefined,
+  hinglish: boolean
+): string {
+  const errLine = ctx?.latestError
+    ? ` (${ctx.latestError.code}: ${ctx.latestError.reason})`
+    : "";
+  const cartLine = formatCartShort(ctx?.realCart, hinglish);
+
+  if (action === "order") {
+    return hinglish
+      ? `Abhi order place nahi hua hai${errLine}. ${cartLine} Pehle preview check karein aur "yes" bolkar confirm karein.`
+      : `Your order has not been placed yet${errLine}. ${cartLine} Please check the preview and reply "yes" to confirm.`;
+  }
+  if (action === "cancel") {
+    return hinglish
+      ? `Abhi koi order cancel nahi hua hai${errLine}. Please Orders tab mein status check karein ya sahi order ID dein.`
+      : `No order was cancelled in this turn${errLine}. Please check the Orders tab or provide the exact order ID.`;
+  }
+  if (action === "preview") {
+    return hinglish
+      ? `Abhi order preview confirmation ID nahi bana hai${errLine}. ${cartLine} Pehle mujhe item add karne aur preview dikhane ko bolein.`
+      : `No preview confirmation ID was created yet${errLine}. ${cartLine} Please ask me to add an item and generate a real preview first.`;
+  }
+  return hinglish
+    ? `Cart mein koi badlaav nahi hua${errLine}. ${cartLine} Dusra option chunein ya exact dish_id ke saath phir se bolein.`
+    : `No matching change was applied to your cart${errLine}. ${cartLine} Please pick another option or retry with the exact dish_id.`;
+}
+
+function getReturnedCartItems(
+  traces: ReadonlyArray<GroundingTrace>
+): Array<{ dish_id: string; quantity: number }> | null {
+  for (let i = traces.length - 1; i >= 0; i -= 1) {
+    const t = traces[i];
+    if (!t.ok || (t.name !== "add_to_cart" && t.name !== "update_cart_item")) {
+      continue;
+    }
+    const out = (t.output ?? {}) as {
+      items?: Array<{ dish_id?: string; quantity?: number }>;
+    };
+    if (Array.isArray(out.items)) {
+      return out.items
+        .filter((it) => typeof it.dish_id === "string")
+        .map((it) => ({
+          dish_id: it.dish_id!,
+          quantity: typeof it.quantity === "number" ? it.quantity : 1,
+        }));
+    }
+  }
+  return null;
+}
+
+function findLastToolError(
+  traces: ReadonlyArray<GroundingTrace>
+): { code: string; reason: string } | null {
+  for (let i = traces.length - 1; i >= 0; i -= 1) {
+    const t = traces[i];
+    if (t.ok) continue;
+    const err = (t.output as { error?: { code?: string; reason?: string } } | undefined)?.error;
+    if (err?.code && err?.reason) return { code: err.code, reason: err.reason };
+  }
+  return null;
+}
+
 export function stripModelControlTokens(text: string): string {
   return text.replace(/<\|[^|]*\|>/g, "").trim();
 }
 
+const ORDER_PLACED_CLAIM_RE =
+  /\b(order\s+(?:has\s+been|is|was)\s+(?:placed|confirmed)|your\s+order\s+is\s+on\s+the\s+way|order\s+placed[!.,\s]|order\s+(?:ho\s+gaya|kar\s+diya))\b/i;
+
+const ORDER_CANCEL_CLAIM_RE =
+  /\b((?:order|it)\s+(?:has\s+been|is|was)\s+cancelled|cancelled\s+(?:your|the)\s+order|order\s+cancel(?:led|\s+ho\s+gaya|\s+kar\s+diya))\b/i;
+
+const CART_REMOVE_CLAIM_RE =
+  /\b(removed|hata\s+diya|nikal\s+diya)\b/i;
+
+const CART_MUTATION_CLAIM_RE =
+  /\b(replaced|swapped|removed|updated|changed|I(?:'ve| have)\s+(?:added|put|updated|replaced|swapped|removed|changed)|your\s+cart\s+now\s+has|set\s+to|badal\s+diya|hata\s+diya|add\s+kar\s+diya|daal\s+diya|nikal\s+diya)\b|(?:^|\n)\s*(?:\*\*)?(?:added|updated|replaced|swapped|removed)\b/i;
+
+const NEGATED_CLAIM_RE =
+  /\b(not|never|couldn'?t|can'?t|cannot|wasn'?t|weren'?t|didn'?t|nahi|nahin|no\s+item|failed|unable)\b/i;
+
 export function checkGroundedReply(
   reply: string,
-  traces: ReadonlyArray<{ name: string; ok: boolean }>
+  traces: ReadonlyArray<GroundingTrace>,
+  context?: GroundingContext
 ): string | null {
   const text = reply.trim();
   if (!text) return null;
 
+  const hinglish = isHinglish(context?.userMessage);
+  const mergedCtx: GroundingContext = {
+    ...context,
+    latestError: context?.latestError ?? findLastToolError(traces),
+  };
+
   const succeeded = (toolName: string) =>
     traces.some((t) => t.name === toolName && t.ok);
 
-  if (
-    !succeeded("place_order") &&
-    /\b(order\s+(?:has\s+been|is|was)\s+(?:placed|confirmed)|your\s+order\s+is\s+on\s+the\s+way|order\s+placed[!.,\s])\b/i.test(
-      text
-    )
-  ) {
-    return "I did not place an order yet—no confirmed place_order tool call succeeded in this turn. Please check your cart and confirm the preview first.";
+  // Skip negative/honest statements like "I did not place an order" or "couldn't replace".
+  const isNegatedSentence = (re: RegExp) => {
+    const match = text.match(re);
+    if (!match || match.index === undefined) return false;
+    const prefix = text.slice(Math.max(0, match.index - 32), match.index);
+    return NEGATED_CLAIM_RE.test(prefix);
+  };
+
+  if (ORDER_PLACED_CLAIM_RE.test(text) && !isNegatedSentence(ORDER_PLACED_CLAIM_RE)) {
+    if (!succeeded("place_order")) {
+      return buildTruthfulFallback("order", mergedCtx, hinglish);
+    }
+  }
+
+  if (ORDER_CANCEL_CLAIM_RE.test(text) && !isNegatedSentence(ORDER_CANCEL_CLAIM_RE)) {
+    if (!succeeded("cancel_order")) {
+      return buildTruthfulFallback("cancel", mergedCtx, hinglish);
+    }
   }
 
   if (
     !succeeded("preview_order") &&
     (/\bconfirmation\s*id\s*[:*]/i.test(text) || /\bPRV-[A-Za-z0-9_-]{4,}\b/.test(text))
   ) {
-    return "I did not create a preview confirmation yet—please ask me to add the item and show the real order preview first.";
+    return buildTruthfulFallback("preview", mergedCtx, hinglish);
   }
 
-  if (
-    !succeeded("add_to_cart") &&
-    !succeeded("update_cart_item") &&
-    (/(?:^|\n)\s*(?:\*\*)?added\s*[:*]/i.test(text) ||
-      /\bI(?:'ve| have)\s+added\b/i.test(text))
-  ) {
-    return "No item was actually added to your cart in this turn. Please try again with the exact dish_id.";
+  if (CART_MUTATION_CLAIM_RE.test(text) && !isNegatedSentence(CART_MUTATION_CLAIM_RE)) {
+    const returnedItems = getReturnedCartItems(traces);
+    if (!returnedItems) {
+      return buildTruthfulFallback("cart", mergedCtx, hinglish);
+    }
+
+    const mentionedIds = [...new Set(text.match(/\bD\d{4}\b/g) ?? [])];
+    const isRemovalOnly =
+      CART_REMOVE_CLAIM_RE.test(text) &&
+      !/\b(replaced|swapped|added|updated|badal\s+diya|add\s+kar\s+diya)\b/i.test(text);
+
+    if (isRemovalOnly) {
+      // Every dish ID mentioned as removed must be absent from the resulting cart.
+      if (mentionedIds.some((id) => returnedItems.some((it) => it.dish_id === id))) {
+        return buildTruthfulFallback("cart", mergedCtx, hinglish);
+      }
+    } else if (mentionedIds.length > 0) {
+      // For replace/swap/add/update claims, at least the claimed target dish_id must be present.
+      const hasMatch = mentionedIds.some((id) =>
+        returnedItems.some((it) => it.dish_id === id)
+      );
+      if (!hasMatch) {
+        return buildTruthfulFallback("cart", mergedCtx, hinglish);
+      }
+
+      // If a specific quantity is claimed ("to quantity 2", "qty 2", "2× D1819", "D1819 × 2"), verify it!
+      const qtyMatch =
+        text.match(/\b(?:to\s+quantity|set\s+to|qty)\s*[:=]?\s*(\d{1,3})\b/i) ??
+        text.match(/\b(\d{1,3})\s*[×x]\s*[^,\n]{0,40}\bD\d{4}\b/i) ??
+        text.match(/\bD\d{4}\b[\s\])]*[×x]\s*(\d{1,3})\b/i);
+      if (qtyMatch) {
+        const claimedQty = Number(qtyMatch[1]);
+        const targetItem =
+          returnedItems.find((it) => mentionedIds.includes(it.dish_id)) ??
+          (returnedItems.length === 1 ? returnedItems[0] : null);
+        if (targetItem && targetItem.quantity !== claimedQty) {
+          return buildTruthfulFallback("cart", mergedCtx, hinglish);
+        }
+      }
+    }
   }
 
   return null;
+}
+
+export function extractOfferedOptions(assistantText: string): OfferedOption[] {
+  const options: OfferedOption[] = [];
+  const seen = new Set<number>();
+
+  for (const rawLine of assistantText.split("\n")) {
+    const line = rawLine.trim();
+    if (!line) continue;
+
+    // Match numbered list items: "1. ...", "2) ...", "**2.** ..."
+    const listMatch = line.match(/^(?:\*\*)?(\d)[.)](?:\*\*)?\s+(.+)$/);
+    // Match markdown table rows: "| 1 | ... D1815 ... |"
+    const tableMatch = line.match(/^\|\s*(\d)\s*\|(.+)$/);
+    const m = listMatch ?? tableMatch;
+    if (!m) continue;
+
+    const index = Number(m[1]);
+    if (!Number.isInteger(index) || index < 1 || index > 9 || seen.has(index)) {
+      continue;
+    }
+    const body = m[2];
+    const dishMatch = body.match(/\b(D\d{4})\b/);
+    if (!dishMatch) continue;
+
+    seen.add(index);
+    options.push({
+      index,
+      dish_id: dishMatch[1],
+      label: body.replace(/[*|`]/g, " ").replace(/\s+/g, " ").trim().slice(0, 120),
+    });
+  }
+
+  return options;
+}
+
+export function resolveNumberedOption(
+  userMessage: string,
+  options: ReadonlyArray<OfferedOption>
+): OfferedOption | null {
+  if (!options || options.length === 0) return null;
+  const msg = userMessage.trim().toLowerCase();
+  if (!msg) return null;
+
+  let index: number | null = null;
+  const numMatch = msg.match(/^(?:option\s+|#)?([1-9])[.!\s]*$/i);
+  if (numMatch) {
+    index = Number(numMatch[1]);
+  } else if (/^(?:the\s+)?(?:first(?:\s+one)?|1st|pehla|pahla)[.!\s]*$/i.test(msg)) {
+    index = 1;
+  } else if (/^(?:the\s+)?(?:second(?:\s+one)?|2nd|doosra|dusra)[.!\s]*$/i.test(msg)) {
+    index = 2;
+  } else if (/^(?:the\s+)?(?:third(?:\s+one)?|3rd|teesra)[.!\s]*$/i.test(msg)) {
+    index = 3;
+  } else if (/^(?:the\s+)?(?:fourth(?:\s+one)?|4th)[.!\s]*$/i.test(msg)) {
+    index = 4;
+  } else if (/^(?:the\s+)?(?:fifth(?:\s+one)?|5th)[.!\s]*$/i.test(msg)) {
+    index = 5;
+  }
+
+  if (index === null) return null;
+  return options.find((o) => o.index === index) ?? null;
 }
 
 export function summarizeCompletedMutations(
