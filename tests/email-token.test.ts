@@ -2,8 +2,12 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   createEmailVerifyToken,
   escapeHtml,
+  isOrderEmailDailyQuotaAllowed,
+  isVerificationEmailAllowed,
+  MAX_ORDER_EMAILS_PER_DAY,
   parseEmailVerifyToken,
   stripCrlf,
+  VERIFICATION_EMAIL_COOLDOWN_MS,
 } from "../src/lib/email";
 
 describe("email verification tokens", () => {
@@ -38,5 +42,32 @@ describe("email header & HTML sanitization", () => {
     expect(escapeHtml(`<script>alert("x")</script>'&`)).toBe(
       "&lt;script&gt;alert(&quot;x&quot;)&lt;/script&gt;&#39;&amp;"
     );
+  });
+});
+
+describe("email rate limits", () => {
+  it("allows 1 verification email per address per hour", () => {
+    const now = new Date("2026-12-25T14:00:00.000Z");
+    expect(isVerificationEmailAllowed(null, now)).toBe(true);
+    expect(
+      isVerificationEmailAllowed(
+        new Date(now.getTime() - (VERIFICATION_EMAIL_COOLDOWN_MS - 1000)),
+        now
+      )
+    ).toBe(false);
+    expect(
+      isVerificationEmailAllowed(
+        new Date(now.getTime() - VERIFICATION_EMAIL_COOLDOWN_MS),
+        now
+      )
+    ).toBe(true);
+  });
+
+  it("enforces max 5 order emails per recipient per day", () => {
+    expect(MAX_ORDER_EMAILS_PER_DAY).toBe(5);
+    expect(isOrderEmailDailyQuotaAllowed(0)).toBe(true);
+    expect(isOrderEmailDailyQuotaAllowed(4)).toBe(true);
+    expect(isOrderEmailDailyQuotaAllowed(5)).toBe(false);
+    expect(isOrderEmailDailyQuotaAllowed(12)).toBe(false);
   });
 });

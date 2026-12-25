@@ -84,7 +84,8 @@ async function runTool<T>(
 
 export function createMcpServer(
   user: AuthenticatedUser,
-  source: "mcp" | "web" = "mcp"
+  source: "mcp" | "web" = "mcp",
+  scheduleOrderEmail?: (orderId: string) => void
 ): McpServer {
   const server = new McpServer({
     name: "twiggy-genie",
@@ -178,11 +179,16 @@ export function createMcpServer(
         "place_order",
         async () => {
           const result = await placeOrder(user, args);
-          let emailStatus = result.email_status;
+          let emailStatus: string = result.email_status;
           if (result.email_status === "pending" && !result.idempotent_replay) {
-            emailStatus = await sendOrderConfirmationEmail(result.order_id).catch(
-              () => "failed" as const
-            );
+            if (scheduleOrderEmail) {
+              scheduleOrderEmail(result.order_id);
+              emailStatus = "queued";
+            } else {
+              emailStatus = await sendOrderConfirmationEmail(result.order_id).catch(
+                () => "failed" as const
+              );
+            }
           }
           return { ...result, email_status: emailStatus };
         },

@@ -1,11 +1,26 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
-import { and, eq } from "drizzle-orm";
+import { and, count, eq, gte, isNull, lte, or, sql } from "drizzle-orm";
 import nodemailer from "nodemailer";
 import { db } from "@/db";
 import { emailOutbox, orderItems, orders, restaurants, users } from "@/db/schema";
 
 const MAX_ATTEMPTS = 3;
 const VERIFY_TTL_SECONDS = 24 * 60 * 60;
+export const VERIFICATION_EMAIL_COOLDOWN_MS = 60 * 60 * 1000;
+export const MAX_ORDER_EMAILS_PER_DAY = 5;
+export const ORDER_EMAIL_WINDOW_MS = 24 * 60 * 60 * 1000;
+
+export function isVerificationEmailAllowed(
+  lastSentAt: Date | null,
+  now: Date = new Date()
+): boolean {
+  if (!lastSentAt) return true;
+  return now.getTime() - lastSentAt.getTime() >= VERIFICATION_EMAIL_COOLDOWN_MS;
+}
+
+export function isOrderEmailDailyQuotaAllowed(sentLast24h: number): boolean {
+  return sentLast24h < MAX_ORDER_EMAILS_PER_DAY;
+}
 
 export function stripCrlf(value: string): string {
   return value.replace(/[\r\n]+/g, " ").trim();
@@ -108,7 +123,7 @@ function getAppUrl(): string {
 export async function sendVerificationEmail(
   userId: string,
   email: string
-): Promise<boolean> {
+): Promise<"sent" | "rate_limited" | "skipped" | "failed"> {
   const transporter = getTransporter();
   if (!transporter) {
     console.log(
@@ -119,10 +134,38 @@ export async function sendVerificationEmail(
         reason: "SMTP not configured",
       })
     );
-    return false;
+    return "skipped";
   }
 
-  const token = createEmailVerifyToken(userId, email);
+  // Enforce 1 verification email per address per hour atomically in Postgres.
+  const now = new Date();
+  const cutoff = new Date(now.getTime() - VERIFICATION_EMAIL_COOLDOWN_MS);
+  const claimed = await db
+    .update(users)
+    .set({ lastVerificationEmailSentAt: now })
+    .where(
+      and(
+        eq(users.id, userId),
+        or(
+          isNull(users.lastVerificationEmailSentAt),
+          lte(users.lastVerificationEmailSentAt, cutoff)
+        )
+      )
+    )
+    .returning({ id: users.id });
+
+  if (claimed.length === 0) {
+    console.log(
+      JSON.stringify({
+        type: "email_verification_rate_limited",
+        ts: now.toISOString(),
+        user_id: userId,
+      })
+    );
+    return "rate_limited";
+  }
+
+  const token = createEmailVerifyToken(userId, email, now);
   const verifyUrl = `${getAppUrl()}/api/auth/verify?token=${encodeURIComponent(token)}`;
   const safeRecipient = stripCrlf(email);
 
@@ -134,8 +177,14 @@ export async function sendVerificationEmail(
       text: `Welcome to Twiggy Genie!\n\nVerify your email address:\n${verifyUrl}\n\nThis link expires in 24 hours.`,
       html: `<p>Welcome to Twiggy Genie!</p><p><a href="${escapeHtml(verifyUrl)}">Verify your email address</a></p><p>This link expires in 24 hours.</p>`,
     });
-    return true;
+    return "sent";
   } catch (err) {
+    // Allow retry if SMTP itself failed.
+    await db
+      .update(users)
+      .set({ lastVerificationEmailSentAt: null })
+      .where(eq(users.id, userId))
+      .catch(() => {});
     console.error(
       JSON.stringify({
         type: "email_verification_failed",
@@ -144,7 +193,7 @@ export async function sendVerificationEmail(
         error: err instanceof Error ? err.message : String(err),
       })
     );
-    return false;
+    return "failed";
   }
 }
 
@@ -202,6 +251,40 @@ export async function sendOrderConfirmationEmail(
   const address = stripCrlf(order.address);
   const emailVerified = Boolean(userRows[0]?.emailVerified);
   const loginEmail = stripCrlf(userRows[0]?.email ?? row.toEmail);
+
+  // Enforce at most 5 order confirmation emails per recipient per 24h in Postgres.
+  const since24h = new Date(Date.now() - ORDER_EMAIL_WINDOW_MS);
+  const quotaRows = await db
+    .select({ total: count() })
+    .from(emailOutbox)
+    .where(
+      and(
+        eq(sql`lower(${emailOutbox.toEmail})`, loginEmail.toLowerCase()),
+        eq(emailOutbox.state, "sent"),
+        gte(emailOutbox.updatedAt, since24h)
+      )
+    );
+  const sentLast24h = Number(quotaRows[0]?.total ?? 0);
+  if (!isOrderEmailDailyQuotaAllowed(sentLast24h)) {
+    await db
+      .update(emailOutbox)
+      .set({
+        state: "skipped",
+        lastError: "DAILY_RECIPIENT_LIMIT_EXCEEDED",
+        updatedAt: new Date(),
+      })
+      .where(eq(emailOutbox.id, row.id));
+    console.log(
+      JSON.stringify({
+        type: "order_email_rate_limited",
+        ts: new Date().toISOString(),
+        order_id: orderId,
+        sent_last_24h: sentLast24h,
+      })
+    );
+    return "skipped";
+  }
+
   const trackingUrl = `${getAppUrl()}/?order=${encodeURIComponent(order.id)}`;
 
   const verifyUrl = !emailVerified

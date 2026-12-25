@@ -1,9 +1,13 @@
-import { NextResponse, type NextRequest } from "next/server";
+import { after, NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
 import { getSessionUser, isAllowedOrigin } from "@/lib/auth";
 import { getOrderHistory, placeOrder } from "@/lib/commerce";
 import { CommerceError } from "@/lib/commerce-math";
 import { sendOrderConfirmationEmail } from "@/lib/email";
+
+export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
+export const maxDuration = 60;
 
 const placeOrderSchema = z.object({
   confirmation_id: z.string().min(1).max(128),
@@ -58,12 +62,14 @@ export async function POST(req: NextRequest) {
 
   try {
     const result = await placeOrder(user, parsed.data);
-    let emailStatus = result.email_status;
+    let emailStatus: string = result.email_status;
     if (result.email_status === "pending" && !result.idempotent_replay) {
-      // Awaited with short SMTP timeouts so serverless functions never freeze mid-send.
-      emailStatus = await sendOrderConfirmationEmail(result.order_id).catch(
-        () => "failed" as const
-      );
+      // Send outside the order response path; Next 16 after() keeps the serverless invocation alive until done.
+      const orderId = result.order_id;
+      after(async () => {
+        await sendOrderConfirmationEmail(orderId).catch(() => {});
+      });
+      emailStatus = "queued";
     }
     return NextResponse.json(
       { ...result, email_status: emailStatus },

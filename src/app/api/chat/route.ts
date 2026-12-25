@@ -1,6 +1,6 @@
 import { stepCountIs, streamText, tool, type ModelMessage } from "ai";
 import { asc, desc, eq } from "drizzle-orm";
-import { type NextRequest } from "next/server";
+import { after, type NextRequest } from "next/server";
 import { z } from "zod";
 import { db } from "@/db";
 import { chats, messages, profiles } from "@/db/schema";
@@ -248,6 +248,19 @@ Current signed-in user context (authoritative; enforced in code):
   priorMessages.push({ role: "user", content: latestUserMessage });
 
   const encoder = new TextEncoder();
+  const queuedOrderEmailIds: string[] = [];
+  let resolveEmailQueue!: (ids: string[]) => void;
+  const emailQueuePromise = new Promise<string[]>((resolve) => {
+    resolveEmailQueue = resolve;
+  });
+
+  // Register after() synchronously inside the POST handler before returning the stream.
+  after(async () => {
+    const ids = await emailQueuePromise;
+    for (const orderId of ids) {
+      await sendOrderConfirmationEmail(orderId).catch(() => {});
+    }
+  });
 
   const stream = new ReadableStream({
     async start(controller) {
@@ -479,11 +492,10 @@ Current signed-in user context (authoritative; enforced in code):
                   confirm_high_value:
                     decision.confirmHighValue || args.confirm_high_value,
                 });
-                let emailStatus = result.email_status;
+                let emailStatus: string = result.email_status;
                 if (result.email_status === "pending" && !result.idempotent_replay) {
-                  emailStatus = await sendOrderConfirmationEmail(
-                    result.order_id
-                  ).catch(() => "failed" as const);
+                  queuedOrderEmailIds.push(result.order_id);
+                  emailStatus = "queued";
                 }
                 return { ...result, email_status: emailStatus };
               },
@@ -668,6 +680,7 @@ Current signed-in user context (authoritative; enforced in code):
           .where(eq(chats.id, chat.id));
         emit({ type: "done", chat_id: chat.id });
         releaseUserChatLock(user.userId);
+        resolveEmailQueue(queuedOrderEmailIds);
         controller.close();
       }
     },

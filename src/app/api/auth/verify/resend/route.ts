@@ -33,6 +33,15 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  const sent = await sendVerificationEmail(user.userId, user.email);
-  return NextResponse.json({ ok: sent });
+  const result = await sendVerificationEmail(user.userId, user.email);
+  if (result === "rate_limited") {
+    return NextResponse.json(
+      {
+        error:
+          "A verification email was already sent recently. Limit is 1 per address per hour.",
+      },
+      { status: 429, headers: { "Retry-After": "3600" } }
+    );
+  }
+  return NextResponse.json({ ok: result === "sent", status: result });
 }

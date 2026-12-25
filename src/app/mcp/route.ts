@@ -1,6 +1,7 @@
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
-import { NextResponse } from "next/server";
+import { after, NextResponse } from "next/server";
 import { authenticateBearerToken, isAllowedOrigin } from "@/lib/auth";
+import { sendOrderConfirmationEmail } from "@/lib/email";
 import { createMcpServer } from "@/lib/mcp-server";
 
 export const runtime = "nodejs";
@@ -54,7 +55,10 @@ export async function POST(req: Request) {
     );
   }
 
-  const server = createMcpServer(user, "mcp");
+  const queuedEmailIds: string[] = [];
+  const server = createMcpServer(user, "mcp", (orderId) => {
+    queuedEmailIds.push(orderId);
+  });
   const transport = new WebStandardStreamableHTTPServerTransport({
     sessionIdGenerator: undefined,
     enableJsonResponse: true,
@@ -62,7 +66,16 @@ export async function POST(req: Request) {
 
   try {
     await server.connect(transport);
-    return await transport.handleRequest(req);
+    const response = await transport.handleRequest(req);
+    if (queuedEmailIds.length > 0) {
+      const ids = [...queuedEmailIds];
+      after(async () => {
+        for (const orderId of ids) {
+          await sendOrderConfirmationEmail(orderId).catch(() => {});
+        }
+      });
+    }
+    return response;
   } catch (err) {
     console.error(
       JSON.stringify({

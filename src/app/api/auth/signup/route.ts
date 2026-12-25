@@ -1,5 +1,5 @@
 import { eq } from "drizzle-orm";
-import { NextResponse, type NextRequest } from "next/server";
+import { after, NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
 import { db } from "@/db";
 import { profiles, users } from "@/db/schema";
@@ -117,7 +117,11 @@ export async function POST(req: NextRequest) {
     { status: 201 }
   );
   if (user.email) {
-    void sendVerificationEmail(user.id, user.email).catch(() => {});
+    const userId = user.id;
+    const emailAddr = user.email;
+    after(async () => {
+      await sendVerificationEmail(userId, emailAddr).catch(() => {});
+    });
   }
   setSessionCookie(res, user.id);
   return res;
