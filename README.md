@@ -3,7 +3,7 @@
 Natural-language food ordering from **any MCP assistant** (Claude Desktop, Cursor, MCP Inspector) or **Twiggy's own web chat**, built on one deterministic rule: **the AI suggests and the code decides.**
 
 - **Repo:** https://github.com/Ojas37/twiggy-genie
-- **Live link:** *Not deployed yet — ready for Vercel Hobby (free) with the env vars below; works in a fresh incognito window with no login wall.*
+- **Live link:** https://twiggy-genie-ten-omega.vercel.app *(works in a fresh incognito window with no login wall; `/mcp` at `https://twiggy-genie-ten-omega.vercel.app/mcp`)*
 - **Architecture & trade-offs:** see [ARCHITECTURE.md](./ARCHITECTURE.md)
 
 ## Setup
@@ -21,9 +21,9 @@ pnpm dev                  # http://localhost:3000 (MCP endpoint at /mcp)
 ```bash
 pnpm typecheck                                  # tsc --noEmit
 pnpm lint                                       # eslint .
-pnpm test                                       # vitest run (47 unit tests)
+pnpm test                                       # vitest run (60 unit tests)
 pnpm build                                      # next build
-pnpm exec tsx scripts/test-integration.ts       # live Supabase 9-suite test
+pnpm exec tsx scripts/test-integration.ts       # live Supabase 10-suite test
 pnpm smoke:mcp                                  # live /mcp test via official SDK client
 pnpm exec tsx scripts/judge-sim.ts              # Phase 1 adversarial MCP attack suite
 pnpm eval                                       # all 40 intents (supports -- --limit=N)
