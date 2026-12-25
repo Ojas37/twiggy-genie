@@ -1,6 +1,29 @@
 export const DIET_VALUES = ["veg", "jain", "eggetarian", "nonveg"] as const;
 export type Diet = (typeof DIET_VALUES)[number];
 
+const DIET_ALIASES: Record<string, Diet> = {
+  veg: "veg",
+  vegetarian: "veg",
+  pure_veg: "veg",
+  pureveg: "veg",
+  jain: "jain",
+  jain_veg: "jain",
+  eggetarian: "eggetarian",
+  eggitarian: "eggetarian",
+  egg: "eggetarian",
+  ovo: "eggetarian",
+  nonveg: "nonveg",
+  non_veg: "nonveg",
+  nonvegetarian: "nonveg",
+  non_vegetarian: "nonveg",
+};
+
+export function normalizeDiet(raw: string): Diet | null {
+  const key = raw.trim().toLowerCase().replace(/[\s-]+/g, "_");
+  if (!key) return null;
+  return DIET_ALIASES[key] ?? null;
+}
+
 export const VEG_TYPE_VALUES = ["veg", "egg", "nonveg"] as const;
 export type VegType = (typeof VEG_TYPE_VALUES)[number];
 

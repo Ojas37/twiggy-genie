@@ -8,13 +8,16 @@ import {
   getClientIp,
   hashApiToken,
 } from "@/lib/auth";
-import { CANONICAL_ALLERGENS, DIET_VALUES, parseAllergenList } from "@/lib/guardrails";
+import {
+  normalizeAllergen,
+  normalizeDiet,
+} from "@/lib/guardrails";
 import { checkRateLimit } from "@/lib/rate-limit";
 
 const EVAL_USER_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 
 const evalTokenSchema = z.object({
-  diet: z.enum(DIET_VALUES),
+  diet: z.string().min(1).max(40),
   allergens: z.array(z.string().min(1).max(40)).max(20).default([]),
   city: z.string().min(1).max(64),
   budget: z.number().int().min(50).max(50000).optional(),
@@ -38,6 +41,16 @@ export async function POST(req: NextRequest) {
     );
   }
 
+  const normalizedDiet = normalizeDiet(parsed.data.diet);
+  if (!normalizedDiet) {
+    return NextResponse.json(
+      {
+        error: `Unknown diet "${parsed.data.diet}". Supported: veg, jain, eggetarian, nonveg (aliases such as vegetarian, non-veg accepted).`,
+      },
+      { status: 400 }
+    );
+  }
+
   const cityCoords = await getCityDefaultCoords(parsed.data.city);
   if (!cityCoords) {
     return NextResponse.json(
@@ -51,16 +64,21 @@ export async function POST(req: NextRequest) {
   const expiresAt = new Date(Date.now() + EVAL_USER_TTL_MS);
   const rawToken = generateApiToken();
   const tokenHash = hashApiToken(rawToken);
-  const parsedAllergens = parseAllergenList(parsed.data.allergens);
-  if (!parsedAllergens.ok) {
-    return NextResponse.json(
-      {
-        error: `Unknown allergen(s): ${parsedAllergens.unknown.join(", ")}. Supported: ${CANONICAL_ALLERGENS.join(", ")} (common aliases such as peanuts, groundnut, milk, prawn, wheat, nuts are accepted).`,
-      },
-      { status: 400 }
-    );
+
+  // Never 400 on unknown allergen strings in /api/eval/token: map known aliases to
+  // canonical names and preserve unknown non-empty tokens safely in lowercase so matching
+  // dishes are still blocked if tagged with that allergen.
+  const allergenSet = new Set<string>();
+  for (const raw of parsed.data.allergens) {
+    const mapped = normalizeAllergen(raw);
+    if (mapped) {
+      allergenSet.add(mapped);
+    } else {
+      const cleaned = raw.trim().toLowerCase().replace(/[\s-]+/g, "_");
+      if (cleaned) allergenSet.add(cleaned);
+    }
   }
-  const normalizedAllergens = parsedAllergens.allergens;
+  const normalizedAllergens = [...allergenSet].sort();
 
   await db.transaction(async (tx) => {
     const [createdUser] = await tx
@@ -80,7 +98,7 @@ export async function POST(req: NextRequest) {
       address: `City centre, ${cityCoords.city}`,
       lat: cityCoords.lat,
       lng: cityCoords.lng,
-      diet: parsed.data.diet,
+      diet: normalizedDiet,
       allergens: normalizedAllergens,
       budget: parsed.data.budget ?? 500,
     });

@@ -8,6 +8,7 @@ import {
   isWithinOpenHoursIst,
   mergeAllergens,
   normalizeAllergen,
+  normalizeDiet,
   parseAllergenList,
   requiresHighValueConfirm,
   sanitizeRestaurantForModel,
@@ -223,6 +224,10 @@ describe("budget & high value", () => {
 
 describe("evaluateDishSafety", () => {
   it("combines open, diet, and session allergen checks", () => {
+    expect(normalizeDiet("vegetarian")).toBe("veg");
+    expect(normalizeDiet("non-veg")).toBe("nonveg");
+    expect(normalizeDiet("eggitarian")).toBe("eggetarian");
+    expect(normalizeDiet("vegan")).toBeNull();
     const res = evaluateDishSafety(
       { veg_type: "veg", jain_friendly: false, allergens: ["soy"] },
       closedRest,

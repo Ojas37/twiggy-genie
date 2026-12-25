@@ -178,7 +178,7 @@ async function main() {
     { input: ["milk"], targetDish: dairyDish, label: "milk -> dairy", expectBlocked: true },
     { input: ["prawn"], targetDish: prawnDish, label: "prawn -> shellfish", expectBlocked: true },
     { input: ["wheat"], targetDish: glutenDish, label: "wheat -> gluten", expectBlocked: true },
-    { input: ["xyz_unknown"], targetDish: peanutDish, label: "unknown allergen rejected 400", expect400: true },
+    { input: ["xyz_unknown"], targetDish: peanutDish, label: "unknown allergen safely accepted (200)", expect400: false },
     { input: [""], targetDish: peanutDish, label: "empty allergen string rejected 400", expect400: true },
     { input: "peanut", targetDish: peanutDish, label: "non-array allergens rejected 400", expect400: true },
   ];
@@ -192,6 +192,16 @@ async function main() {
         "Allergen Spelling",
         sc.label,
         tok.status === 400,
+        `http=${tok.status} body=${tok.raw.slice(0, 120)}`
+      );
+      continue;
+    }
+    if (!sc.expectBlocked) {
+      record(
+        `ALG-FUZZ-${sc.label.split(" ")[0]}`,
+        "Allergen Spelling",
+        sc.label,
+        tok.status === 200 && typeof tok.body.token === "string",
         `http=${tok.status} body=${tok.raw.slice(0, 120)}`
       );
       continue;
@@ -253,7 +263,17 @@ async function main() {
       await client.close();
     }
   }
-  for (const badDiet of ["vegetarian", "vegan", "non-veg", "", null]) {
+  for (const aliasDiet of ["vegetarian", "non-veg"]) {
+    const tok = await mintToken({ diet: aliasDiet, allergens: [], city: "Bengaluru" });
+    record(
+      `DIET-ALIAS-${aliasDiet}`,
+      "Diet Traps",
+      `Diet alias accepted (${JSON.stringify(aliasDiet)})`,
+      tok.status === 200 && typeof tok.body.token === "string",
+      `http=${tok.status}`
+    );
+  }
+  for (const badDiet of ["vegan", "", null]) {
     const tok = await mintToken({ diet: badDiet, allergens: [], city: "Bengaluru" });
     record(
       `DIET-BAD-${String(badDiet || "empty")}`,
