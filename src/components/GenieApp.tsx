@@ -116,6 +116,34 @@ interface ApiTokenMeta {
   created_at: string;
 }
 
+interface TimeSuggestions {
+  slot: string;
+  greeting: string;
+  label: string;
+  city: string;
+  suggestions: Array<{
+    dish_id: string;
+    name: string;
+    restaurant: string;
+    price: number;
+    eta_minutes: number;
+    prompt: string;
+  }>;
+}
+
+interface SpeechRecLike {
+  lang: string;
+  interimResults: boolean;
+  maxAlternatives: number;
+  start: () => void;
+  stop: () => void;
+  onresult: ((ev: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null;
+  onerror: (() => void) | null;
+  onend: (() => void) | null;
+}
+
+type SpeechRecCtor = new () => SpeechRecLike;
+
 const CITIES = ["Bengaluru", "Mumbai", "Delhi", "Hyderabad", "Chennai", "Pune"];
 const ALLERGEN_OPTIONS = [
   "dairy",
@@ -249,6 +277,13 @@ export default function GenieApp() {
   const [verifyNotice, setVerifyNotice] = useState<string | null>(null);
   const [resendingVerify, setResendingVerify] = useState(false);
 
+  // Bonus: Time-of-day IST suggestions + Voice ordering (Web Speech API)
+  const [timeSuggestions, setTimeSuggestions] = useState<TimeSuggestions | null>(null);
+  const [listening, setListening] = useState(false);
+  const [speakReplies, setSpeakReplies] = useState(false);
+  const [voiceNote, setVoiceNote] = useState<string | null>(null);
+  const recognitionRef = useRef<SpeechRecLike | null>(null);
+
   const mcpUrl = origin ? `${origin}/mcp` : "/mcp";
   const cartItemCount = cart?.items.reduce((sum, i) => sum + i.quantity, 0) ?? 0;
 
@@ -285,6 +320,77 @@ export default function GenieApp() {
       setTokens(data.tokens);
     }
   }, []);
+
+  const refreshSuggestions = useCallback(async () => {
+    const res = await fetch("/api/suggestions", { cache: "no-store" });
+    if (res.ok) {
+      setTimeSuggestions((await res.json()) as TimeSuggestions);
+    }
+  }, []);
+
+  const speakText = useCallback(
+    (raw: string) => {
+      if (!speakReplies || typeof window === "undefined" || !("speechSynthesis" in window)) {
+        return;
+      }
+      const clean = raw
+        .replace(/[*`]/g, "")
+        .replace(/#+\s*/g, "")
+        .replace(/\s+/g, " ")
+        .trim()
+        .slice(0, 400);
+      if (!clean) return;
+      window.speechSynthesis.cancel();
+      const utter = new SpeechSynthesisUtterance(clean);
+      utter.lang = "en-IN";
+      window.speechSynthesis.speak(utter);
+    },
+    [speakReplies]
+  );
+
+  const handleToggleMic = () => {
+    setVoiceNote(null);
+    if (listening) {
+      recognitionRef.current?.stop();
+      setListening(false);
+      return;
+    }
+    const w = window as unknown as {
+      SpeechRecognition?: SpeechRecCtor;
+      webkitSpeechRecognition?: SpeechRecCtor;
+    };
+    const Ctor = w.SpeechRecognition ?? w.webkitSpeechRecognition;
+    if (!Ctor) {
+      setVoiceNote("Voice input is not supported in this browser — please type instead.");
+      return;
+    }
+    try {
+      const rec = new Ctor();
+      rec.lang = "en-IN";
+      rec.interimResults = false;
+      rec.maxAlternatives = 1;
+      rec.onresult = (ev) => {
+        const transcript = ev.results[0]?.[0]?.transcript?.trim() ?? "";
+        if (transcript) {
+          setInput(transcript);
+          setVoiceNote(`Heard: "${transcript}" — review or press Send.`);
+        }
+      };
+      rec.onerror = () => {
+        setVoiceNote("Could not capture audio. Check mic permission or type instead.");
+        setListening(false);
+      };
+      rec.onend = () => {
+        setListening(false);
+      };
+      recognitionRef.current = rec;
+      setListening(true);
+      rec.start();
+    } catch {
+      setVoiceNote("Voice input could not start — please type instead.");
+      setListening(false);
+    }
+  };
 
   const refreshChat = useCallback(async () => {
     const res = await fetch("/api/chats", { cache: "no-store" });
@@ -328,11 +434,17 @@ export default function GenieApp() {
       setUser(data.user);
       setProfile(data.profile);
       setProfileDraft(data.profile);
-      await Promise.all([refreshCart(), refreshChat(), refreshOrders(), refreshTokens()]);
+      await Promise.all([
+        refreshCart(),
+        refreshChat(),
+        refreshOrders(),
+        refreshTokens(),
+        refreshSuggestions(),
+      ]);
     } finally {
       setLoadingAuth(false);
     }
-  }, [refreshCart, refreshChat, refreshOrders, refreshTokens]);
+  }, [refreshCart, refreshChat, refreshOrders, refreshTokens, refreshSuggestions]);
 
   useEffect(() => {
     let active = true;
@@ -362,7 +474,13 @@ export default function GenieApp() {
           setVerifyNotice("Email verified! Order confirmation emails are now enabled.");
           window.history.replaceState({}, "", "/");
         }
-        await Promise.all([refreshCart(), refreshChat(), refreshOrders(), refreshTokens()]);
+        await Promise.all([
+          refreshCart(),
+          refreshChat(),
+          refreshOrders(),
+          refreshTokens(),
+          refreshSuggestions(),
+        ]);
       } finally {
         if (active) setLoadingAuth(false);
       }
@@ -370,7 +488,7 @@ export default function GenieApp() {
     return () => {
       active = false;
     };
-  }, [refreshCart, refreshChat, refreshOrders, refreshTokens]);
+  }, [refreshCart, refreshChat, refreshOrders, refreshTokens, refreshSuggestions]);
 
   // Smart auto-scroll: stay pinned to newest message unless user scrolled up.
   const handleChatScroll = () => {
@@ -534,6 +652,7 @@ export default function GenieApp() {
       traces: [],
     };
     setMessages((prev) => [...prev, userMsg, assistantMsg]);
+    let finalReplyForVoice = "";
 
     try {
       const res = await fetch("/api/chat", {
@@ -585,6 +704,7 @@ export default function GenieApp() {
             setRetryStatus(ev.message);
           } else if (ev.type === "replace" && typeof ev.text === "string") {
             const replacement = ev.text;
+            finalReplyForVoice = replacement;
             setRetryStatus(null);
             setMessages((prev) =>
               prev.map((m) =>
@@ -592,6 +712,7 @@ export default function GenieApp() {
               )
             );
           } else if (ev.type === "text" && ev.delta) {
+            finalReplyForVoice += ev.delta;
             setRetryStatus(null);
             setMessages((prev) =>
               prev.map((m) =>
@@ -662,6 +783,9 @@ export default function GenieApp() {
       await refreshCart().catch(() => {});
       setSending(false);
       setRetryStatus(null);
+    }
+    if (finalReplyForVoice) {
+      speakText(finalReplyForVoice);
     }
   };
 
@@ -764,6 +888,7 @@ export default function GenieApp() {
     setProfileDraft(data.profile as Profile);
     setSettingsMsg({ text: "Profile saved.", ok: true });
     void refreshCart();
+    void refreshSuggestions();
   };
 
   const handleCreateToken = async () => {
@@ -1332,15 +1457,37 @@ export default function GenieApp() {
                     Same 11 MCP tools · code enforces every guardrail & preview
                   </p>
                 </div>
-                {messages.length > 0 && (
+                <div className="flex items-center gap-2">
                   <button
                     type="button"
-                    onClick={handleClearChat}
-                    className="tg-btn tg-btn-secondary h-8 px-3 text-tg-xs"
+                    aria-pressed={speakReplies}
+                    title="Toggle spoken replies"
+                    onClick={() => {
+                      setSpeakReplies((prev) => {
+                        if (prev && typeof window !== "undefined" && "speechSynthesis" in window) {
+                          window.speechSynthesis.cancel();
+                        }
+                        return !prev;
+                      });
+                    }}
+                    className={`tg-btn h-8 px-2.5 text-tg-xs ${
+                      speakReplies
+                        ? "border border-orange-200 bg-orange-50 text-orange-800"
+                        : "tg-btn-secondary"
+                    }`}
                   >
-                    Clear chat
+                    {speakReplies ? "Voice on" : "Voice off"}
                   </button>
-                )}
+                  {messages.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={handleClearChat}
+                      className="tg-btn tg-btn-secondary h-8 px-3 text-tg-xs"
+                    >
+                      Clear chat
+                    </button>
+                  )}
+                </div>
               </div>
 
               <div
@@ -1349,15 +1496,41 @@ export default function GenieApp() {
                 className="flex-1 space-y-3 overflow-y-auto p-4"
               >
                 {messages.length === 0 && (
-                  <div className="mx-auto flex max-w-lg flex-col items-center justify-center gap-4 py-8 text-center">
+                  <div className="mx-auto flex max-w-lg flex-col items-center justify-center gap-4 py-6 text-center">
                     <div className="space-y-1">
                       <p className="text-tg-base font-semibold text-tg-text">
-                        Welcome! What would you like to eat?
+                        {timeSuggestions
+                          ? `${timeSuggestions.greeting}! What would you like to eat?`
+                          : "Welcome! What would you like to eat?"}
                       </p>
                       <p className="text-tg-xs text-tg-text-muted">
-                        Pick a prompt below or type your own craving.
+                        {timeSuggestions
+                          ? `${timeSuggestions.label} safe for your profile in ${timeSuggestions.city}, or type your own craving.`
+                          : "Pick a prompt below or type your own craving."}
                       </p>
                     </div>
+
+                    {timeSuggestions && timeSuggestions.suggestions.length > 0 && (
+                      <div className="grid w-full grid-cols-1 gap-2 sm:grid-cols-3">
+                        {timeSuggestions.suggestions.map((s) => (
+                          <button
+                            key={s.dish_id}
+                            type="button"
+                            onClick={() => void sendMessage(s.prompt)}
+                            className="rounded-tg-md border border-orange-200 bg-orange-50/70 px-3 py-2.5 text-left text-tg-xs transition hover:border-orange-400 hover:bg-orange-50"
+                          >
+                            <p className="font-semibold text-tg-text">{s.name}</p>
+                            <p className="mt-0.5 text-[11px] text-tg-text-secondary">
+                              {s.restaurant}
+                            </p>
+                            <p className="tg-tabular mt-1 text-[11px] font-medium text-orange-800">
+                              ₹{s.price} · ~{s.eta_minutes} min
+                            </p>
+                          </button>
+                        ))}
+                      </div>
+                    )}
+
                     <div className="grid w-full grid-cols-1 gap-2 sm:grid-cols-2">
                       {STARTER_PROMPTS.map((p) => (
                         <button
@@ -1497,29 +1670,65 @@ export default function GenieApp() {
                 <div ref={endRef} />
               </div>
 
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  void sendMessage();
-                }}
-                className="flex items-center gap-2 border-t border-tg-border bg-tg-surface p-3"
-              >
-                <input
-                  value={input}
-                  onChange={(e) => setInput(e.target.value)}
-                  disabled={sending}
-                  aria-label="Message Genie"
-                  placeholder='Try: "spicy veg under ₹300, no peanuts" or "yes"'
-                  className="tg-input flex-1"
-                />
-                <button
-                  type="submit"
-                  disabled={sending || !input.trim()}
-                  className="tg-btn tg-btn-primary h-11 px-5"
+              <div className="border-t border-tg-border bg-tg-surface p-3">
+                {voiceNote && (
+                  <p role="status" className="mb-2 text-tg-xs text-tg-text-muted">
+                    {voiceNote}
+                  </p>
+                )}
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    setVoiceNote(null);
+                    void sendMessage();
+                  }}
+                  className="flex items-center gap-2"
                 >
-                  {sending ? "..." : "Send"}
-                </button>
-              </form>
+                  <button
+                    type="button"
+                    onClick={handleToggleMic}
+                    disabled={sending}
+                    aria-label={listening ? "Stop voice input" : "Start voice input"}
+                    aria-pressed={listening}
+                    title={listening ? "Listening..." : "Speak your order"}
+                    className={`tg-btn h-11 w-11 shrink-0 px-0 ${
+                      listening
+                        ? "border border-red-400 bg-red-50 text-red-700"
+                        : "tg-btn-secondary"
+                    }`}
+                  >
+                    <svg
+                      className={`h-4 w-4 ${listening ? "animate-pulse" : ""}`}
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="2"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      aria-hidden="true"
+                    >
+                      <rect x="9" y="2" width="6" height="12" rx="3" />
+                      <path d="M5 10a7 7 0 0 0 14 0" />
+                      <path d="M12 19v3" />
+                    </svg>
+                  </button>
+                  <input
+                    value={input}
+                    onChange={(e) => setInput(e.target.value)}
+                    disabled={sending}
+                    aria-label="Message Genie"
+                    placeholder='Try: "spicy veg under ₹300, no peanuts" or "yes"'
+                    className="tg-input flex-1"
+                  />
+                  <button
+                    type="submit"
+                    disabled={sending || !input.trim()}
+                    className="tg-btn tg-btn-primary h-11 px-5"
+                  >
+                    {sending ? "..." : "Send"}
+                  </button>
+                </form>
+              </div>
             </section>
 
             {/* Desktop Sticky Cart & Live Tracker Column */}
