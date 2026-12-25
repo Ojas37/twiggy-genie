@@ -115,7 +115,7 @@ export function buildLlmCandidates(): LlmCandidate[] {
       apiKey: orKey,
     });
     const orModel =
-      process.env.OPENROUTER_MODEL || "google/gemma-4-31b-it:free";
+      process.env.OPENROUTER_MODEL || "nvidia/nemotron-3.5-super-vl:free";
     candidates.push({
       id: orModel,
       provider: "openrouter",
