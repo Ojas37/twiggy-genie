@@ -4,6 +4,7 @@ import {
   generateApiToken,
   hashApiToken,
   isAllowedOrigin,
+  normalizeCityName,
   verifySessionValue,
 } from "../src/lib/auth";
 import { checkRateLimit, resetRateLimits } from "../src/lib/rate-limit";
@@ -63,6 +64,18 @@ describe("Origin check", () => {
     });
     expect(isAllowedOrigin(same)).toBe(true);
     expect(isAllowedOrigin(cross)).toBe(false);
+  });
+
+  it("allows localhost MCP Inspector origin only when opted in and maps city aliases", () => {
+    const inspector = new Request("https://twiggy.example/mcp", {
+      method: "POST",
+      headers: { Origin: "http://localhost:6274" },
+    });
+    expect(isAllowedOrigin(inspector, { allowLocalhostInspector: true })).toBe(true);
+    expect(normalizeCityName("Bangalore")).toBe("bengaluru");
+    expect(normalizeCityName("Bombay")).toBe("mumbai");
+    expect(normalizeCityName("New Delhi")).toBe("delhi");
+    expect(normalizeCityName("Madras")).toBe("chennai");
   });
 });
 

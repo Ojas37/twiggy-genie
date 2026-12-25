@@ -20,7 +20,7 @@ function isTransientDbError(err: unknown): boolean {
 }
 
 export async function POST(req: Request) {
-  if (!isAllowedOrigin(req)) {
+  if (!isAllowedOrigin(req, { allowLocalhostInspector: true })) {
     return NextResponse.json(
       { error: "Forbidden: invalid Origin header." },
       { status: 403 }
@@ -109,4 +109,20 @@ export async function DELETE() {
     { error: "Method Not Allowed: stateless MCP server has no sessions." },
     { status: 405, headers: { Allow: "POST, OPTIONS" } }
   );
+}
+
+export async function OPTIONS(req: Request) {
+  if (!isAllowedOrigin(req, { allowLocalhostInspector: true })) {
+    return new NextResponse(null, { status: 403 });
+  }
+  const origin = req.headers.get("origin");
+  const headers: Record<string, string> = {
+    Allow: "POST, OPTIONS",
+    "Access-Control-Allow-Methods": "POST, OPTIONS",
+    "Access-Control-Allow-Headers": "Content-Type, Authorization, Mcp-Session-Id, MCP-Protocol-Version",
+  };
+  if (origin) {
+    headers["Access-Control-Allow-Origin"] = origin;
+  }
+  return new NextResponse(null, { status: 204, headers });
 }

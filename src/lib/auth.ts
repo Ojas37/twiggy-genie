@@ -236,7 +236,10 @@ export async function authenticateBearerToken(
   };
 }
 
-export function isAllowedOrigin(req: Request): boolean {
+export function isAllowedOrigin(
+  req: Request,
+  options?: { allowLocalhostInspector?: boolean }
+): boolean {
   const origin = req.headers.get("origin");
   // Non-browser clients (MCP Inspector CLI, Cursor, eval harness) omit Origin.
   if (!origin) return true;
@@ -269,13 +272,35 @@ export function isAllowedOrigin(req: Request): boolean {
   if (allowed.has(originUrl.origin)) return true;
 
   if (
-    process.env.NODE_ENV !== "production" &&
+    (process.env.NODE_ENV !== "production" || options?.allowLocalhostInspector) &&
     (originUrl.hostname === "localhost" || originUrl.hostname === "127.0.0.1")
   ) {
     return true;
   }
 
   return false;
+}
+
+const CITY_ALIASES: Record<string, string> = {
+  bangalore: "bengaluru",
+  blr: "bengaluru",
+  bengaluru: "bengaluru",
+  bombay: "mumbai",
+  mumbai: "mumbai",
+  madras: "chennai",
+  chennai: "chennai",
+  new_delhi: "delhi",
+  ncr: "delhi",
+  delhi: "delhi",
+  hyd: "hyderabad",
+  hyderabad: "hyderabad",
+  poona: "pune",
+  pune: "pune",
+};
+
+export function normalizeCityName(cityInput: string): string {
+  const key = cityInput.trim().toLowerCase().replace(/[\s-]+/g, "_");
+  return CITY_ALIASES[key] ?? cityInput.trim().toLowerCase();
 }
 
 export function getClientIp(req: Request): string {
@@ -287,7 +312,7 @@ export function getClientIp(req: Request): string {
 export async function getCityDefaultCoords(
   cityInput: string
 ): Promise<{ city: string; lat: number; lng: number } | null> {
-  const target = cityInput.trim().toLowerCase();
+  const target = normalizeCityName(cityInput);
   const rows = await db
     .select({
       city: restaurants.city,
