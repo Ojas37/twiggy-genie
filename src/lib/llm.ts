@@ -98,7 +98,7 @@ export function buildLlmCandidates(): LlmCandidate[] {
       baseURL: "https://generativelanguage.googleapis.com/v1beta/openai/",
       apiKey: geminiKey,
     });
-    const geminiModel = process.env.GEMINI_MODEL || "gemini-2.5-flash";
+    const geminiModel = process.env.GEMINI_MODEL || "gemini-3.5-flash-lite";
     candidates.push({
       id: geminiModel,
       provider: "gemini",
@@ -115,7 +115,7 @@ export function buildLlmCandidates(): LlmCandidate[] {
       apiKey: orKey,
     });
     const orModel =
-      process.env.OPENROUTER_MODEL || "meta-llama/llama-3.3-70b-instruct:free";
+      process.env.OPENROUTER_MODEL || "google/gemma-4-31b-it:free";
     candidates.push({
       id: orModel,
       provider: "openrouter",
