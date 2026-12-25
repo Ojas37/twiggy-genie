@@ -1091,6 +1091,29 @@ export default function GenieApp() {
                     </div>
                   </div>
                 ))}
+                {activeOrder && (
+                  <div
+                    data-testid="chat-live-order"
+                    className="rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-xs text-emerald-900"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="font-semibold">
+                        Live order · {activeOrder.restaurant?.name ?? "Restaurant"} (₹
+                        {activeOrder.total})
+                      </span>
+                      <span className="rounded-full bg-white px-2.5 py-0.5 text-[11px] font-semibold text-emerald-700">
+                        {activeOrder.status}
+                      </span>
+                    </div>
+                    <p className="mt-1 text-[11px] text-emerald-800">
+                      ETA ~{activeOrder.eta_minutes} min ·{" "}
+                      {activeOrder.timeline
+                        .filter((s) => s.reached)
+                        .map((s) => s.status)
+                        .join(" → ")}
+                    </p>
+                  </div>
+                )}
                 <div ref={endRef} />
               </div>
 
