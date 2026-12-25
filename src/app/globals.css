@@ -1,1 +1,188 @@
 @import "tailwindcss";
+
+/* Shared Twiggy Genie design tokens — preserves existing orange + stone palette & system font */
+:root {
+  /* Colors (exact existing Tailwind orange & stone palette) */
+  --tg-canvas: #fafaf9;         /* stone-50 */
+  --tg-surface: #ffffff;        /* white */
+  --tg-surface-muted: #f5f5f4;  /* stone-100 */
+  --tg-border: #e7e5e4;         /* stone-200 */
+  --tg-border-strong: #d6d3d1;  /* stone-300 */
+  --tg-text: #1c1917;           /* stone-900 */
+  --tg-text-secondary: #44403c; /* stone-700 */
+  --tg-text-muted: #57534e;     /* stone-600 — >= 7:1 on white */
+  --tg-brand: #ea580c;          /* orange-600 */
+  --tg-brand-hover: #c2410c;    /* orange-700 */
+  --tg-brand-soft: #fff7ed;     /* orange-50 */
+  --tg-brand-border: #fed7aa;   /* orange-200 */
+
+  /* Spacing scale (4/8/12/16/24/32) */
+  --tg-space-1: 0.25rem;  /* 4px */
+  --tg-space-2: 0.5rem;   /* 8px */
+  --tg-space-3: 0.75rem;  /* 12px */
+  --tg-space-4: 1rem;     /* 16px */
+  --tg-space-6: 1.5rem;   /* 24px */
+  --tg-space-8: 2rem;     /* 32px */
+
+  /* 3 radius sizes */
+  --tg-radius-sm: 0.5rem;   /* 8px — buttons, inputs, code */
+  --tg-radius-md: 0.75rem;  /* 12px — bubbles, inner panels, traces */
+  --tg-radius-lg: 1rem;     /* 16px — primary cards */
+
+  /* 2 shadow levels */
+  --tg-shadow-sm: 0 1px 2px 0 rgb(28 25 23 / 0.05);
+  --tg-shadow-md: 0 4px 12px -2px rgb(28 25 23 / 0.08), 0 2px 4px -2px rgb(28 25 23 / 0.04);
+
+  /* 5 type sizes with matching line-heights */
+  --tg-text-xs: 0.75rem;      /* 12px / 16px */
+  --tg-leading-xs: 1rem;
+  --tg-text-sm: 0.875rem;     /* 14px / 20px */
+  --tg-leading-sm: 1.25rem;
+  --tg-text-base: 1rem;       /* 16px / 24px */
+  --tg-leading-base: 1.5rem;
+  --tg-text-lg: 1.125rem;     /* 18px / 26px */
+  --tg-leading-lg: 1.625rem;
+  --tg-text-xl: 2rem;         /* 32px / 38px */
+  --tg-leading-xl: 2.375rem;
+}
+
+@theme inline {
+  --color-tg-canvas: var(--tg-canvas);
+  --color-tg-surface: var(--tg-surface);
+  --color-tg-surface-muted: var(--tg-surface-muted);
+  --color-tg-border: var(--tg-border);
+  --color-tg-border-strong: var(--tg-border-strong);
+  --color-tg-text: var(--tg-text);
+  --color-tg-text-secondary: var(--tg-text-secondary);
+  --color-tg-text-muted: var(--tg-text-muted);
+  --color-tg-brand: var(--tg-brand);
+  --color-tg-brand-hover: var(--tg-brand-hover);
+  --color-tg-brand-soft: var(--tg-brand-soft);
+  --color-tg-brand-border: var(--tg-brand-border);
+
+  --radius-tg-sm: var(--tg-radius-sm);
+  --radius-tg-md: var(--tg-radius-md);
+  --radius-tg-lg: var(--tg-radius-lg);
+
+  --shadow-tg-sm: var(--tg-shadow-sm);
+  --shadow-tg-md: var(--tg-shadow-md);
+
+  --text-tg-xs: var(--tg-text-xs);
+  --text-tg-xs--line-height: var(--tg-leading-xs);
+  --text-tg-sm: var(--tg-text-sm);
+  --text-tg-sm--line-height: var(--tg-leading-sm);
+  --text-tg-base: var(--tg-text-base);
+  --text-tg-base--line-height: var(--tg-leading-base);
+  --text-tg-lg: var(--tg-text-lg);
+  --text-tg-lg--line-height: var(--tg-leading-lg);
+  --text-tg-xl: var(--tg-text-xl);
+  --text-tg-xl--line-height: var(--tg-leading-xl);
+}
+
+html,
+body {
+  background-color: var(--tg-canvas);
+  color: var(--tg-text);
+}
+
+/* Consistent, visible keyboard focus rings across all interactive elements */
+:where(button, a, input, select, textarea, summary):focus-visible {
+  outline: 2px solid var(--tg-brand);
+  outline-offset: 2px;
+}
+
+/* Reusable button primitives (same height, radius, focus state) */
+.tg-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--tg-space-2);
+  height: 2.25rem;
+  padding: 0 var(--tg-space-4);
+  border-radius: var(--tg-radius-sm);
+  font-size: var(--tg-text-sm);
+  line-height: var(--tg-leading-sm);
+  font-weight: 600;
+  white-space: nowrap;
+  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease, opacity 120ms ease;
+}
+
+.tg-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.tg-btn-primary {
+  background-color: var(--tg-brand);
+  color: #ffffff;
+  border: 1px solid var(--tg-brand);
+}
+
+.tg-btn-primary:hover:not(:disabled) {
+  background-color: var(--tg-brand-hover);
+  border-color: var(--tg-brand-hover);
+}
+
+.tg-btn-secondary {
+  background-color: var(--tg-surface);
+  color: var(--tg-text-secondary);
+  border: 1px solid var(--tg-border-strong);
+}
+
+.tg-btn-secondary:hover:not(:disabled) {
+  background-color: var(--tg-surface-muted);
+  color: var(--tg-text);
+}
+
+.tg-btn-quiet {
+  background-color: transparent;
+  color: var(--tg-text-muted);
+  border: 1px solid transparent;
+}
+
+.tg-btn-quiet:hover:not(:disabled) {
+  background-color: var(--tg-surface-muted);
+  color: var(--tg-text);
+}
+
+.tg-btn-danger-outline {
+  background-color: var(--tg-surface);
+  color: #b91c1c;
+  border: 1px solid #fca5a5;
+}
+
+.tg-btn-danger-outline:hover:not(:disabled) {
+  background-color: #fef2f2;
+}
+
+.tg-card {
+  background-color: var(--tg-surface);
+  border: 1px solid var(--tg-border);
+  border-radius: var(--tg-radius-lg);
+  box-shadow: var(--tg-shadow-sm);
+}
+
+.tg-input {
+  height: 2.75rem; /* 44px */
+  width: 100%;
+  border-radius: var(--tg-radius-sm);
+  border: 1px solid var(--tg-border-strong);
+  background-color: var(--tg-surface);
+  padding: 0 var(--tg-space-3);
+  font-size: var(--tg-text-sm);
+  line-height: var(--tg-leading-sm);
+  color: var(--tg-text);
+}
+
+.tg-input::placeholder {
+  color: #78716c;
+}
+
+.tg-input:focus {
+  border-color: var(--tg-brand);
+  outline: none;
+}
+
+.tg-tabular {
+  font-variant-numeric: tabular-nums;
+}
