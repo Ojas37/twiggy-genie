@@ -55,6 +55,7 @@ interface ToolTraceRecord {
   input: unknown;
   output: unknown;
   ok: boolean;
+  duration_ms?: number;
 }
 
 interface StoredToolMeta {
@@ -320,19 +321,21 @@ Current signed-in user context (authoritative; enforced in code):
 
         try {
           const result = await fn();
+          const durationMs = Date.now() - started;
           logToolCall({
             userId: user.userId,
             tool: name,
             ok: true,
-            durationMs: Date.now() - started,
+            durationMs,
             source: "web",
           });
-          traces.push({ id: callId, name, input, output: result, ok: true });
+          traces.push({ id: callId, name, input, output: result, ok: true, duration_ms: durationMs });
           if (MUTATING_TOOLS.has(name)) mutatingToolSucceeded = true;
-          emit({ type: "tool_result", id: callId, name, output: result, ok: true });
+          emit({ type: "tool_result", id: callId, name, output: result, ok: true, duration_ms: durationMs });
           if (hooks?.onSuccess) await hooks.onSuccess(result);
           return result;
         } catch (err) {
+          const durationMs = Date.now() - started;
           const code =
             err instanceof CommerceError ? err.code : "INTERNAL_ERROR";
           const reason =
@@ -344,7 +347,7 @@ Current signed-in user context (authoritative; enforced in code):
             userId: user.userId,
             tool: name,
             ok: false,
-            durationMs: Date.now() - started,
+            durationMs,
             errorCode: code,
             source: "web",
           });
@@ -354,6 +357,7 @@ Current signed-in user context (authoritative; enforced in code):
             input,
             output: errorPayload,
             ok: false,
+            duration_ms: durationMs,
           });
           emit({
             type: "tool_result",
@@ -361,6 +365,7 @@ Current signed-in user context (authoritative; enforced in code):
             name,
             output: errorPayload,
             ok: false,
+            duration_ms: durationMs,
           });
           return errorPayload;
         }
