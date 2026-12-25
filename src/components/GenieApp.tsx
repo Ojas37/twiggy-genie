@@ -585,6 +585,8 @@ export default function GenieApp() {
     } catch {
       setBannerError("Network interruption while streaming reply. Please retry.");
     } finally {
+      // Single source of truth: always sync Live Cart from DB when a stream ends or errors.
+      await refreshCart().catch(() => {});
       setSending(false);
       setRetryStatus(null);
     }
@@ -1070,21 +1072,42 @@ export default function GenieApp() {
                         {m.traces.map((t) => (
                           <details
                             key={t.id}
-                            className="rounded-lg border border-stone-200 bg-stone-50 text-[11px]"
+                            className={`rounded-lg border text-[11px] ${
+                              t.ok === false
+                                ? "border-red-300 bg-red-50"
+                                : "border-stone-200 bg-stone-50"
+                            }`}
                           >
-                            <summary className="flex cursor-pointer items-center gap-1.5 px-2.5 py-1 font-mono text-stone-700">
+                            <summary
+                              className={`flex cursor-pointer items-center gap-1.5 px-2.5 py-1 font-mono ${
+                                t.ok === false
+                                  ? "font-semibold text-red-800"
+                                  : "text-stone-700"
+                              }`}
+                            >
                               <span
                                 className={`h-1.5 w-1.5 rounded-full ${
                                   t.ok === undefined
                                     ? "bg-amber-400"
                                     : t.ok
                                       ? "bg-emerald-500"
-                                      : "bg-red-500"
+                                      : "bg-red-600"
                                 }`}
                               />
                               {t.name}
+                              {t.ok === false && (
+                                <span className="rounded bg-red-200 px-1 py-0.5 text-[9px] font-bold text-red-900">
+                                  ERROR
+                                </span>
+                              )}
                             </summary>
-                            <pre className="max-h-48 max-w-md overflow-auto border-t border-stone-200 p-2 text-[10px] text-stone-600">
+                            <pre
+                              className={`max-h-48 max-w-md overflow-auto border-t p-2 text-[10px] ${
+                                t.ok === false
+                                  ? "border-red-200 bg-red-50 text-red-900"
+                                  : "border-stone-200 text-stone-600"
+                              }`}
+                            >
                               {JSON.stringify(
                                 { input: t.input, output: t.output },
                                 null,
@@ -1192,7 +1215,12 @@ export default function GenieApp() {
 
                     <ul className="divide-y divide-stone-100 text-xs">
                       {cart.items.map((item) => (
-                        <li key={item.dish_id} className="space-y-1 py-2">
+                        <li
+                          key={item.dish_id}
+                          data-dish-id={item.dish_id}
+                          data-quantity={item.quantity}
+                          className="space-y-1 py-2"
+                        >
                           <div className="flex justify-between gap-2">
                             <span className="font-medium text-stone-800">
                               {item.quantity}× {item.name}

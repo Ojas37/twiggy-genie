@@ -7,8 +7,11 @@ import { chats, messages, profiles } from "@/db/schema";
 import {
   checkGroundedReply,
   checkPlaceOrderGate,
+  extractOfferedOptions,
+  resolveNumberedOption,
   stripModelControlTokens,
   summarizeCompletedMutations,
+  type OfferedOption,
   type PendingPreview,
 } from "@/lib/approval";
 import { getClientIp, getSessionUser, isAllowedOrigin } from "@/lib/auth";
@@ -57,6 +60,7 @@ interface ToolTraceRecord {
 interface StoredToolMeta {
   traces?: ToolTraceRecord[];
   pending_preview?: PendingPreview | null;
+  offered_options?: OfferedOption[];
 }
 
 async function getOrCreateChat(userId: string, chatId?: string) {
@@ -97,6 +101,20 @@ function extractPendingPreview(
     }
   }
   return null;
+}
+
+function extractLastOfferedOptions(
+  history: Array<{ role: string; toolCalls: unknown }>
+): OfferedOption[] {
+  for (let i = history.length - 1; i >= 0; i -= 1) {
+    if (history[i].role === "assistant" && history[i].toolCalls) {
+      const meta = history[i].toolCalls as StoredToolMeta;
+      if (meta && Array.isArray(meta.offered_options) && meta.offered_options.length > 0) {
+        return meta.offered_options;
+      }
+    }
+  }
+  return [];
 }
 
 function stripNulls<T extends Record<string, unknown>>(obj: T): Record<string, unknown> {
@@ -193,6 +211,11 @@ export async function POST(req: NextRequest) {
   }
 
   let pendingPreview = extractPendingPreview(historyRows);
+  const lastOfferedOptions = extractLastOfferedOptions(historyRows);
+  const resolvedOption = resolveNumberedOption(
+    latestUserMessage,
+    lastOfferedOptions
+  );
 
   // Persist user message immediately.
   await db.insert(messages).values({
@@ -219,14 +242,19 @@ export async function POST(req: NextRequest) {
   const profile = profileRows[0];
   const cartSummary =
     liveCart && liveCart.items.length > 0
-      ? `${liveCart.restaurant?.name ?? "Restaurant"}: ${liveCart.items
-          .map((i) => `${i.quantity}× ${i.name} (${i.dish_id}, ₹${i.price} each)`)
+      ? `${liveCart.restaurant?.name ?? "Restaurant"} (${liveCart.restaurant?.id ?? ""}): ${liveCart.items
+          .map((i) => `${i.quantity}× ${i.name} (${i.dish_id}, ₹${i.price} each, spice=${i.spice_level})`)
           .join(", ")} | total=₹${liveCart.total}${
           liveCart.limits.max_total !== null
             ? ` | hard_cap=₹${liveCart.limits.max_total}`
             : ""
         }`
       : "empty";
+  const optionLine = resolvedOption
+    ? `\n- Resolved numbered option from previous reply: option ${resolvedOption.index} -> exact dish_id=${resolvedOption.dish_id} (${resolvedOption.label}). Use this exact dish_id (never substitute another dish_id).`
+    : lastOfferedOptions.length > 0
+      ? `\n- Last offered options: ${lastOfferedOptions.map((o) => `${o.index}=${o.dish_id}`).join(", ")}`
+      : "";
   const systemContext = `${GENIE_SYSTEM_PROMPT}
 
 Current signed-in user context (authoritative; enforced in code):
@@ -239,7 +267,7 @@ Current signed-in user context (authoritative; enforced in code):
     pendingPreview
       ? `confirmation_id=${pendingPreview.confirmation_id}, total=₹${pendingPreview.total}, high_value=${pendingPreview.high_value}, high_value_asked=${pendingPreview.high_value_asked}`
       : "none"
-  }`;
+  }${optionLine}`;
 
   const priorMessages: ModelMessage[] = historyRows.slice(-16).map((m) => ({
     role: m.role === "assistant" ? ("assistant" as const) : ("user" as const),
@@ -644,8 +672,32 @@ Current signed-in user context (authoritative; enforced in code):
           emit({ type: "error", message });
         }
       } finally {
+        const shouldSyncCart = traces.some(
+          (t) => MUTATING_TOOLS.has(t.name) || !t.ok
+        );
+        const authoritativeCart = shouldSyncCart
+          ? await viewCart(user).catch(() => null)
+          : liveCart;
+
+        if (shouldSyncCart && authoritativeCart) {
+          emit({ type: "cart", cart: authoritativeCart });
+        }
+
         const cleaned = stripModelControlTokens(assistantText);
-        const groundedCorrection = checkGroundedReply(cleaned, traces);
+        const groundedCorrection = checkGroundedReply(cleaned, traces, {
+          realCart: authoritativeCart
+            ? {
+                items: authoritativeCart.items.map((i) => ({
+                  dish_id: i.dish_id,
+                  name: i.name,
+                  quantity: i.quantity,
+                  price: i.price,
+                })),
+                total: authoritativeCart.total,
+              }
+            : null,
+          userMessage: latestUserMessage,
+        });
         if (groundedCorrection) {
           assistantText = groundedCorrection;
           emit({ type: "replace", text: assistantText });
@@ -653,9 +705,11 @@ Current signed-in user context (authoritative; enforced in code):
           assistantText = cleaned;
           emit({ type: "replace", text: assistantText });
         }
+        const offeredOptions = extractOfferedOptions(assistantText);
         const meta: StoredToolMeta = {
           traces,
           pending_preview: pendingPreview,
+          offered_options: offeredOptions,
         };
         await db.insert(messages).values({
           chatId: chat.id,
