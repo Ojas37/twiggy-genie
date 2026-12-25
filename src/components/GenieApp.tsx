@@ -954,8 +954,8 @@ export default function GenieApp() {
         <div className="mx-auto mt-3 max-w-6xl px-4">
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-200 bg-amber-50 px-4 py-2 text-xs text-amber-900">
             <span>
-              <strong>Email not verified yet ({user.email}).</strong> Ordering works right away,
-              but order confirmation emails are sent only after you click the verification link in your inbox (check spam too).
+              <strong>Email not verified yet ({user.email}).</strong> Ordering works right away, and
+              we still send order confirmations to your login email with a verify link. Check your inbox (or spam).
             </span>
             <button
               type="button"

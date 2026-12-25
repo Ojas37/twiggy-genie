@@ -2,10 +2,23 @@ import { createHmac, timingSafeEqual } from "node:crypto";
 import { and, eq } from "drizzle-orm";
 import nodemailer from "nodemailer";
 import { db } from "@/db";
-import { emailOutbox, orderItems, orders, restaurants } from "@/db/schema";
+import { emailOutbox, orderItems, orders, restaurants, users } from "@/db/schema";
 
 const MAX_ATTEMPTS = 3;
 const VERIFY_TTL_SECONDS = 24 * 60 * 60;
+
+export function stripCrlf(value: string): string {
+  return value.replace(/[\r\n]+/g, " ").trim();
+}
+
+export function escapeHtml(value: string): string {
+  return value
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
 
 function getAuthSecret(): string {
   const secret = process.env.AUTH_SECRET;
@@ -81,6 +94,10 @@ function getTransporter() {
     port,
     secure: port === 465,
     auth: { user, pass },
+    // Short timeouts so SMTP issues never stall serverless order responses.
+    connectionTimeout: 5000,
+    greetingTimeout: 5000,
+    socketTimeout: 8000,
   });
 }
 
@@ -107,13 +124,15 @@ export async function sendVerificationEmail(
 
   const token = createEmailVerifyToken(userId, email);
   const verifyUrl = `${getAppUrl()}/api/auth/verify?token=${encodeURIComponent(token)}`;
+  const safeRecipient = stripCrlf(email);
 
   try {
     await transporter.sendMail({
-      from: `Twiggy Genie <${process.env.SMTP_USER}>`,
-      to: email,
+      from: `Twiggy Genie <${stripCrlf(process.env.SMTP_USER ?? "")}>`,
+      to: safeRecipient,
       subject: "Verify your Twiggy Genie email",
-      text: `Welcome to Twiggy Genie!\n\nVerify your email to receive order confirmation emails:\n${verifyUrl}\n\nThis link expires in 24 hours.`,
+      text: `Welcome to Twiggy Genie!\n\nVerify your email address:\n${verifyUrl}\n\nThis link expires in 24 hours.`,
+      html: `<p>Welcome to Twiggy Genie!</p><p><a href="${escapeHtml(verifyUrl)}">Verify your email address</a></p><p>This link expires in 24 hours.</p>`,
     });
     return true;
   } catch (err) {
@@ -144,6 +163,7 @@ export async function sendOrderConfirmationEmail(
   // Exactly one email per order (E4).
   if (row.state === "sent") return "sent";
   if (row.state === "skipped" || !row.toEmail) return "skipped";
+  if (row.toEmail.toLowerCase().endsWith(".test")) return "skipped";
 
   const transporter = getTransporter();
   if (!transporter) {
@@ -158,29 +178,51 @@ export async function sendOrderConfirmationEmail(
     return "skipped";
   }
 
-  const orderRows = await db
-    .select()
-    .from(orders)
-    .where(eq(orders.id, orderId))
-    .limit(1);
+  const [orderRows, itemRows] = await Promise.all([
+    db.select().from(orders).where(eq(orders.id, orderId)).limit(1),
+    db.select().from(orderItems).where(eq(orderItems.orderId, orderId)),
+  ]);
   if (orderRows.length === 0) return "skipped";
   const order = orderRows[0];
 
-  const restRows = await db
-    .select({ name: restaurants.name, city: restaurants.city })
-    .from(restaurants)
-    .where(eq(restaurants.id, order.restaurantId))
-    .limit(1);
-  const items = await db
-    .select()
-    .from(orderItems)
-    .where(eq(orderItems.orderId, orderId));
+  const [restRows, userRows] = await Promise.all([
+    db
+      .select({ name: restaurants.name, city: restaurants.city })
+      .from(restaurants)
+      .where(eq(restaurants.id, order.restaurantId))
+      .limit(1),
+    db
+      .select({ emailVerified: users.emailVerified, email: users.email })
+      .from(users)
+      .where(eq(users.id, order.userId))
+      .limit(1),
+  ]);
 
-  const restName = restRows[0]?.name ?? order.restaurantId;
+  const restName = stripCrlf(restRows[0]?.name ?? order.restaurantId);
+  const address = stripCrlf(order.address);
+  const emailVerified = Boolean(userRows[0]?.emailVerified);
+  const loginEmail = stripCrlf(userRows[0]?.email ?? row.toEmail);
   const trackingUrl = `${getAppUrl()}/?order=${encodeURIComponent(order.id)}`;
-  const itemLines = items
-    .map((i) => `- ${i.quantity}× ${i.name} (${i.dishId}): ₹${i.price * i.quantity}`)
+
+  const verifyUrl = !emailVerified
+    ? `${getAppUrl()}/api/auth/verify?token=${encodeURIComponent(
+        createEmailVerifyToken(order.userId, loginEmail)
+      )}`
+    : null;
+
+  const itemLinesText = itemRows
+    .map(
+      (i) =>
+        `- ${i.quantity}× ${stripCrlf(i.name)} (${stripCrlf(i.dishId)}): ₹${i.price * i.quantity}`
+    )
     .join("\n");
+
+  const itemLinesHtml = itemRows
+    .map(
+      (i) =>
+        `<li>${i.quantity}&times; ${escapeHtml(stripCrlf(i.name))} (<code>${escapeHtml(stripCrlf(i.dishId))}</code>): &#8377;${i.price * i.quantity}</li>`
+    )
+    .join("");
 
   const textBody = [
     `Your Twiggy Genie order is placed!`,
@@ -188,22 +230,44 @@ export async function sendOrderConfirmationEmail(
     `Order ID: ${order.id}`,
     `Restaurant: ${restName}`,
     `Items:`,
-    itemLines,
+    itemLinesText,
     ``,
     `Total: ₹${order.total}`,
-    `Delivery Address: ${order.address}`,
+    `Delivery Address: ${address}`,
     `Estimated ETA: ~${order.etaMinutes} minutes`,
     `Track your order: ${trackingUrl}`,
+    ...(verifyUrl
+      ? [``, `Please verify your email address: ${verifyUrl}`]
+      : []),
   ].join("\n");
+
+  const htmlBody = [
+    `<h2>Your Twiggy Genie order is placed!</h2>`,
+    `<p><strong>Order ID:</strong> ${escapeHtml(order.id)}<br/>`,
+    `<strong>Restaurant:</strong> ${escapeHtml(restName)}<br/>`,
+    `<strong>Total:</strong> &#8377;${order.total}<br/>`,
+    `<strong>Delivery Address:</strong> ${escapeHtml(address)}<br/>`,
+    `<strong>Estimated ETA:</strong> ~${order.etaMinutes} minutes</p>`,
+    `<ul>${itemLinesHtml}</ul>`,
+    `<p><a href="${escapeHtml(trackingUrl)}">Track your order live</a></p>`,
+    ...(verifyUrl
+      ? [
+          `<p style="color:#92400e;">Please verify your email: <a href="${escapeHtml(verifyUrl)}">Click here to verify</a></p>`,
+        ]
+      : []),
+  ].join("");
+
+  const subject = stripCrlf(`Order confirmed · ${restName} · ₹${order.total}`);
 
   let lastError = "";
   for (let attempt = row.attempts + 1; attempt <= MAX_ATTEMPTS; attempt += 1) {
     try {
       await transporter.sendMail({
-        from: `Twiggy Genie <${process.env.SMTP_USER}>`,
-        to: row.toEmail,
-        subject: `Order confirmed · ${restName} · ₹${order.total}`,
+        from: `Twiggy Genie <${stripCrlf(process.env.SMTP_USER ?? "")}>`,
+        to: loginEmail,
+        subject,
         text: textBody,
+        html: htmlBody,
       });
 
       await db
@@ -226,6 +290,7 @@ export async function sendOrderConfirmationEmail(
           type: "order_email_sent",
           ts: new Date().toISOString(),
           order_id: orderId,
+          verified: emailVerified,
           attempt,
         })
       );

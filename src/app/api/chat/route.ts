@@ -455,10 +455,13 @@ Current signed-in user context (authoritative; enforced in code):
                   confirm_high_value:
                     decision.confirmHighValue || args.confirm_high_value,
                 });
+                let emailStatus = result.email_status;
                 if (result.email_status === "pending" && !result.idempotent_replay) {
-                  void sendOrderConfirmationEmail(result.order_id).catch(() => {});
+                  emailStatus = await sendOrderConfirmationEmail(
+                    result.order_id
+                  ).catch(() => "failed" as const);
                 }
-                return result;
+                return { ...result, email_status: emailStatus };
               },
               {
                 onSuccess: async (order) => {

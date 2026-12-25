@@ -178,10 +178,13 @@ export function createMcpServer(
         "place_order",
         async () => {
           const result = await placeOrder(user, args);
+          let emailStatus = result.email_status;
           if (result.email_status === "pending" && !result.idempotent_replay) {
-            void sendOrderConfirmationEmail(result.order_id).catch(() => {});
+            emailStatus = await sendOrderConfirmationEmail(result.order_id).catch(
+              () => "failed" as const
+            );
           }
-          return result;
+          return { ...result, email_status: emailStatus };
         },
         source
       )

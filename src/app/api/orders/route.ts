@@ -58,10 +58,17 @@ export async function POST(req: NextRequest) {
 
   try {
     const result = await placeOrder(user, parsed.data);
+    let emailStatus = result.email_status;
     if (result.email_status === "pending" && !result.idempotent_replay) {
-      void sendOrderConfirmationEmail(result.order_id).catch(() => {});
+      // Awaited with short SMTP timeouts so serverless functions never freeze mid-send.
+      emailStatus = await sendOrderConfirmationEmail(result.order_id).catch(
+        () => "failed" as const
+      );
     }
-    return NextResponse.json(result, { status: result.idempotent_replay ? 200 : 201 });
+    return NextResponse.json(
+      { ...result, email_status: emailStatus },
+      { status: result.idempotent_replay ? 200 : 201 }
+    );
   } catch (err) {
     if (err instanceof CommerceError) {
       return NextResponse.json(

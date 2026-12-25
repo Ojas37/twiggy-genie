@@ -1,7 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   createEmailVerifyToken,
+  escapeHtml,
   parseEmailVerifyToken,
+  stripCrlf,
 } from "../src/lib/email";
 
 describe("email verification tokens", () => {
@@ -24,5 +26,17 @@ describe("email verification tokens", () => {
     expect(parseEmailVerifyToken(`${token}x`, now)).toBeNull();
     const twoDaysLater = new Date(now.getTime() + 48 * 60 * 60 * 1000);
     expect(parseEmailVerifyToken(token, twoDaysLater)).toBeNull();
+  });
+});
+
+describe("email header & HTML sanitization", () => {
+  it("strips CRLF characters from headers/subjects", () => {
+    expect(stripCrlf("Cafe\r\nBcc: evil@x.com")).toBe("Cafe Bcc: evil@x.com");
+  });
+
+  it("HTML-escapes dynamic fields to prevent XSS in email clients", () => {
+    expect(escapeHtml(`<script>alert("x")</script>'&`)).toBe(
+      "&lt;script&gt;alert(&quot;x&quot;)&lt;/script&gt;&#39;&amp;"
+    );
   });
 });

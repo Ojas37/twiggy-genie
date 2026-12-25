@@ -1150,7 +1150,9 @@ export async function placeOrder(
     );
 
     const shouldSendEmail =
-      !user.isEval && Boolean(user.email) && user.emailVerified;
+      !user.isEval &&
+      Boolean(user.email) &&
+      !user.email!.toLowerCase().endsWith(".test");
     const emailState = shouldSendEmail ? "pending" : "skipped";
 
     await tx.insert(emailOutbox).values({
