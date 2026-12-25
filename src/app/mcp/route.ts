@@ -5,6 +5,7 @@ import { createMcpServer } from "@/lib/mcp-server";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
+export const maxDuration = 60;
 
 function isTransientDbError(err: unknown): boolean {
   const msg = err instanceof Error ? err.message : String(err);

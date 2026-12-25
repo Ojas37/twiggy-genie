@@ -36,6 +36,7 @@ import { checkRateLimit } from "@/lib/rate-limit";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
+export const maxDuration = 60;
 
 const chatBodySchema = z.object({
   message: z.string().trim().min(1).max(2000),

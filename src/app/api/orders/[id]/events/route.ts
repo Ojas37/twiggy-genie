@@ -5,6 +5,7 @@ import { CommerceError } from "@/lib/commerce-math";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
+export const maxDuration = 60;
 
 const TERMINAL_STATUSES = new Set(["DELIVERED", "CANCELLED"]);
 const POLL_MS = 3000;
