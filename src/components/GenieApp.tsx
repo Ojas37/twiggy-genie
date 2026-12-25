@@ -944,7 +944,9 @@ export default function GenieApp() {
             ₹{activeOrder.total}
           </span>
         </div>
-        <p className="text-tg-text-muted">ETA ~{activeOrder.eta_minutes} min</p>
+        <p className="text-tg-text-muted">
+          ETA ~{activeOrder.eta_minutes} min · demo status simulator runs faster than real ETA
+        </p>
         <OrderStepper status={activeOrder.status} compact />
         {activeOrder.can_cancel && (
           <button
@@ -1488,7 +1490,7 @@ export default function GenieApp() {
                     </div>
                     <OrderStepper status={activeOrder.status} compact />
                     <p className="text-[11px] text-emerald-900">
-                      ETA ~{activeOrder.eta_minutes} min
+                      ETA ~{activeOrder.eta_minutes} min · demo status simulator runs faster than real ETA
                     </p>
                   </div>
                 )}

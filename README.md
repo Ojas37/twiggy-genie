@@ -41,7 +41,7 @@ pnpm eval                                       # all 40 intents (supports -- --
 | `APP_URL` | Deployed origin URL (used for tracking links, verification links, and `/mcp` Origin checks) |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS` | Gmail SMTP + App Password (free tier ~500 recipients/day) for order confirmation & verification emails |
 | `ENFORCE_HOURS` | `true` to enforce IST `open_hours` including overnight `18:00-02:00` (default `false` so judges can test anytime) |
-| `SIM_SPEED` | Order lifecycle speed multiplier (default `1` = 30s / 1m / 3m / 5m) |
+| `SIM_SPEED` | Order lifecycle simulator speed multiplier (default `1` = 30s / 1m / 3m / 5m; `6` = 5s / 10s / 30s / 50s). The displayed ETA (`prep_minutes + distance_km × 3 min/km`) is separate from the accelerated demo status simulator. |
 
 ## Test Logins
 
