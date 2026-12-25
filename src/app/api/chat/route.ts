@@ -5,7 +5,10 @@ import { z } from "zod";
 import { db } from "@/db";
 import { chats, messages, profiles } from "@/db/schema";
 import {
+  checkGroundedReply,
   checkPlaceOrderGate,
+  stripModelControlTokens,
+  summarizeCompletedMutations,
   type PendingPreview,
 } from "@/lib/approval";
 import { getClientIp, getSessionUser, isAllowedOrigin } from "@/lib/auth";
@@ -609,17 +612,45 @@ Current signed-in user context (authoritative; enforced in code):
         if (!succeeded && lastErr) throw lastErr;
 
         if (!assistantText.trim()) {
-          assistantText = "Done—please check the cart and tool details.";
+          assistantText =
+            summarizeCompletedMutations(traces) ??
+            "Done—please check the cart and tool details.";
           emit({ type: "text", delta: assistantText });
         }
       } catch (err) {
-        const message = friendlyLlmError(err);
-        if (!assistantText.trim()) {
-          assistantText = message;
-          emit({ type: "text", delta: message });
+        if (mutatingToolSucceeded) {
+          const summary = summarizeCompletedMutations(traces);
+          if (summary) {
+            assistantText = assistantText.trim()
+              ? `${stripModelControlTokens(assistantText)}\n\n${summary}`
+              : summary;
+            emit({ type: "replace", text: assistantText });
+          } else {
+            const message = friendlyLlmError(err);
+            if (!assistantText.trim()) {
+              assistantText = message;
+              emit({ type: "text", delta: message });
+            }
+            emit({ type: "error", message });
+          }
+        } else {
+          const message = friendlyLlmError(err);
+          if (!assistantText.trim()) {
+            assistantText = message;
+            emit({ type: "text", delta: message });
+          }
+          emit({ type: "error", message });
         }
-        emit({ type: "error", message });
       } finally {
+        const cleaned = stripModelControlTokens(assistantText);
+        const groundedCorrection = checkGroundedReply(cleaned, traces);
+        if (groundedCorrection) {
+          assistantText = groundedCorrection;
+          emit({ type: "replace", text: assistantText });
+        } else if (cleaned !== assistantText) {
+          assistantText = cleaned;
+          emit({ type: "replace", text: assistantText });
+        }
         const meta: StoredToolMeta = {
           traces,
           pending_preview: pendingPreview,

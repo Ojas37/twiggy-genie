@@ -501,6 +501,7 @@ export default function GenieApp() {
           const ev = JSON.parse(line) as {
             type: string;
             delta?: string;
+            text?: string;
             id?: string;
             name?: string;
             input?: unknown;
@@ -514,6 +515,14 @@ export default function GenieApp() {
 
           if (ev.type === "status" && ev.message) {
             setRetryStatus(ev.message);
+          } else if (ev.type === "replace" && typeof ev.text === "string") {
+            const replacement = ev.text;
+            setRetryStatus(null);
+            setMessages((prev) =>
+              prev.map((m) =>
+                m.id === assistantId ? { ...m, content: replacement } : m
+              )
+            );
           } else if (ev.type === "text" && ev.delta) {
             setRetryStatus(null);
             setMessages((prev) =>
