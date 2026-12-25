@@ -741,7 +741,7 @@ export async function updateCartItem(
     );
     const effectiveMaxTotal = input.max_total ?? cart.maxTotal;
 
-    if (input.quantity === 0) {
+    if (input.quantity === 0 && !input.replace_with_dish_id) {
       await tx.delete(cartItems).where(eq(cartItems.id, target.id));
       const remaining = existingItems.filter((i) => i.id !== target.id);
       await tx
@@ -760,7 +760,10 @@ export async function updateCartItem(
     }
 
     const nextDishId = input.replace_with_dish_id ?? target.dishId;
-    const nextQuantity = input.quantity ?? target.quantity;
+    const nextQuantity =
+      input.replace_with_dish_id && (input.quantity === undefined || input.quantity === 0)
+        ? target.quantity
+        : (input.quantity ?? target.quantity);
 
     const dishRows = await tx
       .select()
@@ -773,12 +776,12 @@ export async function updateCartItem(
     const nextDish = dishRows[0];
 
     if (
-      existingItems.length > 1 &&
+      input.replace_with_dish_id &&
       nextDish.restaurantId !== existingItems[0].restaurantId
     ) {
       throw new CommerceError(
         "DIFFERENT_RESTAURANT",
-        "Replacement dish must be from the same restaurant as the rest of your cart.",
+        "Replacement dish must be from the same restaurant as your cart. Use add_to_cart with replace_cart: true to switch restaurants.",
         409
       );
     }

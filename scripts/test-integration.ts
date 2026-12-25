@@ -152,7 +152,50 @@ async function main() {
     const cancelled = await cancelOrder(uA, placed1.order_id);
     assert.equal(cancelled.status, "CANCELLED");
 
-    console.log("LIVE_DB_INTEGRATION_PASS: all 9 suites passed against Supabase!");
+    // 10. updateCartItem swap integrity (same restaurant, qty:0+replace, allergen, over cap, single-item diff restaurant)
+    const uS = await makeEvalUser("Bengaluru", "veg", ["peanut"], 500);
+    createdUserIds.push(uS.userId);
+    await addToCart(uS, { dish_id: "D1815", quantity: 1, max_total: 300 });
+    // Over max_total swap must fail and leave D1815 intact
+    await assert.rejects(
+      () => updateCartItem(uS, { dish_id: "D1815", replace_with_dish_id: "D1823" }),
+      (e: unknown) => e instanceof CommerceError && e.code === "OVER_BUDGET"
+    );
+    assert.equal((await viewCart(uS)).items[0]?.dish_id, "D1815");
+    // Allergen swap (same restaurant R001: D0001 -> D0010 peanut) must fail with ALLERGEN_BLOCKED and leave cart unchanged
+    const uAllerg = await makeEvalUser("Bengaluru", "veg", ["peanut"], 1000);
+    createdUserIds.push(uAllerg.userId);
+    await addToCart(uAllerg, { dish_id: "D0001", quantity: 1 });
+    await assert.rejects(
+      () => updateCartItem(uAllerg, { dish_id: "D0001", replace_with_dish_id: "D0010" }),
+      (e: unknown) => e instanceof CommerceError && e.code === "ALLERGEN_BLOCKED"
+    );
+    assert.equal((await viewCart(uAllerg)).items[0]?.dish_id, "D0001");
+    // Single-item cross-restaurant swap must fail with DIFFERENT_RESTAURANT
+    await assert.rejects(
+      () => updateCartItem(uS, { dish_id: "D1815", replace_with_dish_id: "D0001" }),
+      (e: unknown) => e instanceof CommerceError && e.code === "DIFFERENT_RESTAURANT"
+    );
+    assert.equal((await viewCart(uS)).items[0]?.dish_id, "D1815");
+    // quantity: 0 WITH replace_with_dish_id must swap (NOT wipe cart)
+    const swapped1 = await updateCartItem(uS, {
+      dish_id: "D1815",
+      quantity: 0,
+      replace_with_dish_id: "D1819",
+    });
+    assert.equal(swapped1.items.length, 1);
+    assert.equal(swapped1.items[0].dish_id, "D1819");
+    assert.equal(swapped1.items[0].quantity, 1);
+    // Clean swap back keeping qty
+    const swapped2 = await updateCartItem(uS, {
+      dish_id: "D1819",
+      replace_with_dish_id: "D1815",
+    });
+    assert.equal(swapped2.items.length, 1);
+    assert.equal(swapped2.items[0].dish_id, "D1815");
+    assert.equal(swapped2.items[0].quantity, 1);
+
+    console.log("LIVE_DB_INTEGRATION_PASS: all 10 suites passed against Supabase!");
   } finally {
     for (const id of createdUserIds) {
       await db.delete(users).where(eq(users.id, id));
