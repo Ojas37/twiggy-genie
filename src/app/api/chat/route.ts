@@ -177,18 +177,31 @@ export async function POST(req: NextRequest) {
     content: latestUserMessage,
   });
 
-  const profileRows = await db
-    .select({
-      city: profiles.city,
-      diet: profiles.diet,
-      allergens: profiles.allergens,
-      budget: profiles.budget,
-    })
-    .from(profiles)
-    .where(eq(profiles.userId, user.userId))
-    .limit(1);
+  const [profileRows, liveCart] = await Promise.all([
+    db
+      .select({
+        city: profiles.city,
+        diet: profiles.diet,
+        allergens: profiles.allergens,
+        budget: profiles.budget,
+      })
+      .from(profiles)
+      .where(eq(profiles.userId, user.userId))
+      .limit(1),
+    viewCart(user).catch(() => null),
+  ]);
 
   const profile = profileRows[0];
+  const cartSummary =
+    liveCart && liveCart.items.length > 0
+      ? `${liveCart.restaurant?.name ?? "Restaurant"}: ${liveCart.items
+          .map((i) => `${i.quantity}× ${i.name} (${i.dish_id}, ₹${i.price} each)`)
+          .join(", ")} | total=₹${liveCart.total}${
+          liveCart.limits.max_total !== null
+            ? ` | hard_cap=₹${liveCart.limits.max_total}`
+            : ""
+        }`
+      : "empty";
   const systemContext = `${GENIE_SYSTEM_PROMPT}
 
 Current signed-in user context (authoritative; enforced in code):
@@ -196,6 +209,7 @@ Current signed-in user context (authoritative; enforced in code):
 - Diet: ${profile?.diet ?? "veg"}
 - Blocked allergens: ${profile?.allergens?.length ? profile.allergens.join(", ") : "none"}
 - Default profile budget: ₹${profile?.budget ?? 500}
+- Current cart in DB: ${cartSummary}
 - Pending unconfirmed preview: ${
     pendingPreview
       ? `confirmation_id=${pendingPreview.confirmation_id}, total=₹${pendingPreview.total}, high_value=${pendingPreview.high_value}, high_value_asked=${pendingPreview.high_value_asked}`
@@ -219,6 +233,13 @@ Current signed-in user context (authoritative; enforced in code):
 
       const traces: ToolTraceRecord[] = [];
       let assistantText = "";
+      let mutatingToolSucceeded = false;
+      const MUTATING_TOOLS = new Set([
+        "add_to_cart",
+        "update_cart_item",
+        "place_order",
+        "cancel_order",
+      ]);
 
       const execTool = async <T,>(
         name: string,
@@ -242,6 +263,7 @@ Current signed-in user context (authoritative; enforced in code):
             source: "web",
           });
           traces.push({ id: callId, name, input, output: result, ok: true });
+          if (MUTATING_TOOLS.has(name)) mutatingToolSucceeded = true;
           emit({ type: "tool_result", id: callId, name, output: result, ok: true });
           if (hooks?.onSuccess) await hooks.onSuccess(result);
           return result;
@@ -549,6 +571,7 @@ Current signed-in user context (authoritative; enforced in code):
                 : String(candidateErr);
             const canRetry =
               !assistantText.trim() &&
+              !mutatingToolSucceeded &&
               /429|rate.?limit|quota|rpd|tpm|itpm|<\|channel\|>|tool call validation/i.test(
                 msg
               );
