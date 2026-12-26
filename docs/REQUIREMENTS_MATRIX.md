@@ -20,9 +20,9 @@
 | **M1 Auth & Profile (10 pts)** | `src/lib/auth.ts`, `/api/auth/*`, `/api/profile`, `/api/tokens` | Incognito demo login, real signup + email verify, refresh persistence, IDOR, CSRF, `token_version` cookie revocation on logout | **PASS** | Incognito `200`, CSRF `403`, unauth SSE `401`, `POST /api/auth/logout` bumps `users.token_version` so replayed cookies are rejected | 0 |
 | **M2 Commerce API (15 pts)** | `src/lib/commerce.ts`, `src/lib/commerce-math.ts` | Live `judge-sim.ts` (`60/60`) + 10-suite DB integration + manual live order | **PASS** | ETA = `prep + round(km × 3)`, `SIM_SPEED` lifecycle, closed `R013` blocked, single-rest enforced | 0 |
 | **M3 MCP Server (20 pts)** | `src/lib/mcp-server.ts`, `src/app/mcp/route.ts` | `tools/list`, `outputSchema`, `structuredContent`, Inspector Origin, `judge-sim.ts` | **PASS** | `11/11` `outputSchema`, `structuredContent: true`, Inspector `200`/`204`, `60/60` live | 0 |
-| **M4 Genie Agent (20 pts)** | `src/app/api/chat/route.ts`, `src/lib/approval.ts`, `src/lib/genie-prompt.ts` | Manual live order (`943e6de3...`), `repro-swap-bug.ts` (`5/5`), S3d (`0` orders), `test-s2.ts` | **PASS** *(rate-limit caveat)* | `5/5` swap sync (`0` disagreements), same-turn `preview+place` blocked (`00f0c80`), redundant preview reused (`3c60844`). **Not re-run 5× paced on LIVE URL** (Groq free-tier TPM/RPD). | 1–2 (Groq free-tier 429s under heavy bursts) |
+| **M4 Genie Agent (20 pts)** | `src/app/api/chat/route.ts`, `src/lib/approval.ts`, `src/lib/genie-prompt.ts` | Live 5× flagship continuous chat (`70 s` apart) on `4e92e2b` + `repro-swap-bug.ts` (`5/5`) + S3d (`0` orders) | **PASS** | **`4/5` live** (`0` `RATE_LIMIT`, `0` hallucinations; R1/R2/R4/R5 reached `DELIVERED` in `49–50 s`; R3 called `add_to_cart` instead of `update_cart_item` and truthfully reported `qty: 3`). Live failover hit `gemini-3.5-flash-lite` cleanly. | 1 (rare `add_to_cart` vs `update_cart_item` on `"make it two"`) |
 | **M5 Guardrails in code (15 pts)** | `src/lib/guardrails.ts` | Live `judge-sim.ts` (`60/60`): all 7 allergens, aliases, diets, ₹2,000, budget, 8 injections | **PASS** | `60/60` live, `0` violations, `0/8` injected descriptions leaked | 0 |
-| **M6 Evals (10 pts)** | `scripts/eval.ts`, `eval-results.json`, `README.md` | Committed 40-intent run against live Supabase + Groq | **PARTIAL** | `34/40` (`85.0%`), **`0` safety violations**, 6 failures = Groq `7,000` ITPM on fallback. Previous run local-app-to-live-DB (not re-run end-to-end against Vercel HTTP). | 1 (eval run was pre-Vercel HTTP; 6 TPM runtime errors) |
+| **M6 Evals (10 pts)** | `scripts/eval.ts`, `eval-results.json`, `README.md` | Targeted `--only=21,23,28,29,35,40` (`6/6`) + full 40-intent run (`40/40`) with production fallback chain | **PASS** | **`40/40` (`100.0%`)**, `0` `RATE_LIMIT`, `0` agent fails, `0` safety violations (earlier `34/40` run preserved in README). Executed against live Supabase + Groq/Gemini free tiers. | 0 |
 | **G1 Streaming + tool trace** | `src/app/api/chat/route.ts`, `src/components/GenieApp.tsx` | Live manual session + `after-chat-active-1440x900.png` | **PASS** | Streaming pulse + `aria-live`, collapsed pills with icon/dot/`ms`, red `ERROR` badge | 0 |
 | **G2 Preference memory** | `get_order_history` (`still_safe`), `src/lib/genie-prompt.ts` | Live script placed `D0010` twice, added peanut allergy, called `getOrderHistory` | **PASS** | `orderCount: 2`, `allUnsafeNow: true` (`still_safe: false`) | 0 |
 | **G3 Live SSE in chat** | `/api/orders/[id]/events`, `OrderStepper.tsx`, `GenieApp.tsx` | Live UI + `after-tracker-1440x900.png` + `ui-e2e.ts` S2 | **PASS** | Inline chat `OrderStepper` + sidebar card reach `DELIVERED` automatically | 0 |
@@ -34,19 +34,19 @@
 | **Engineering (10 pts)** | `README.md`, `ARCHITECTURE.md`, `docs/`, `tests/` | `typecheck`, `lint`, `test` (`62/62`), `build`, secret scan, public repo | **PASS** | All checks pass; AI usage log, matrix, and walkthrough committed | 0 |
 
 ## Summary Count & Honest Score Estimate
-- **PASS:** `22` rows (`19` core/contract/good-to-have + `2` bonuses + engineering)
-- **PARTIAL:** `2` rows (`M6` pre-deploy 40-intent eval run; `Voice` real-mic test pending)
+- **PASS:** `23` rows (`20` core/contract/good-to-have + `2` bonuses + engineering)
+- **PARTIAL:** `1` row (`Voice` real-mic test pending)
 - **NOT BUILT:** `1` row (`Group orders` bonus)
 - **FAIL:** `0` rows
 
 | Rubric Area | Max | Honest Est. | Reason for Any Lost Points |
 |---|---:|---:|---|
-| Auth & data model (M1) | 10 | **10** | `token_version` revokes captured cookies on logout; CSRF `403`; per-user isolation |
+| Auth & data model (M1) | 10 | **10** | `token_version` revokes captured cookies on logout (`401` verified live); CSRF `403`; per-user isolation |
 | Commerce API (M2) | 15 | **15** | Verified live (`60/60`, ETA, lifecycle, closed rules, single-rest, swap fix) |
-| MCP server (M3) | 20 | **20** | `11/11` `inputSchema` + `outputSchema` + `structuredContent`, Inspector `200`/`204`, `60/60` |
-| Agent quality (M4) | 20 | **18** | Live 5× flagship prompt not repeated on prod due to Groq free-tier TPM/RPD |
+| MCP server (M3) | 20 | **20** | `11/11` `inputSchema` + `outputSchema` + `structuredContent`, Inspector `200`/`204`, `mcp-remote` `11` tools, `60/60` |
+| Agent quality (M4) | 20 | **19** | Live 5× flagship **`4/5`** (`0` `RATE_LIMIT`, `0` hallucinations; R3 called `add_to_cart` instead of `update_cart_item`) |
 | Guardrails (M5) | 15 | **15** | `60/60` live, `0/8` injections, `0` violations, groundedness + same-turn gate |
-| Evals (M6) | 10 | **9** | `34/40` (`0` safety violations, 6 Groq ITPM errors); run was local-to-Supabase |
-| Engineering | 10 | **10** | Live `dub1` deploy, `62/62` tests, `README.md`, `ARCHITECTURE.md`, matrix, walkthrough |
-| **Core Subtotal** | **100** | **~96/100** | |
+| Evals (M6) | 10 | **10** | **`40/40` (`100.0%`)**, `0` safety violations, `0` rate-limit fails; earlier `34/40` run preserved |
+| Engineering | 10 | **10** | Live `dub1` deploy, daily cron, `62/62` tests, `README.md`, `ARCHITECTURE.md`, matrix, walkthrough |
+| **Core Subtotal** | **100** | **~99/100** | |
 | **Bonuses** (Hinglish + Time-of-day + Voice partial) | +30 | **~+12–18** | Hinglish & Time-of-day live; Voice UI live (real mic untested); Group orders not built |

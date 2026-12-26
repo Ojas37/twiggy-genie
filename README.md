@@ -26,7 +26,7 @@ pnpm build                                      # next build
 pnpm exec tsx scripts/test-integration.ts       # live Supabase 10-suite test
 pnpm smoke:mcp                                  # live /mcp test via official SDK client
 pnpm exec tsx scripts/judge-sim.ts              # Phase 1 adversarial MCP attack suite
-pnpm eval                                       # all 40 intents (supports -- --limit=N)
+pnpm eval                                       # all 40 intents (supports -- --limit=N --only=21,23 --pace-ms=4000)
 ```
 
 ## Environment Variables (`.env.example`)
@@ -68,10 +68,39 @@ curl -X POST http://localhost:3000/api/eval/token \
 
 ### 2. Connect
 
-- **Endpoint:** `<APP_URL>/mcp` (stateless Streamable HTTP)
+- **Endpoint:** `https://twiggy-genie-ten-omega.vercel.app/mcp` (stateless Streamable HTTP)
 - **Header:** `Authorization: Bearer <token>`
-- **MCP Inspector:** choose `Streamable HTTP`, enter `<APP_URL>/mcp`, add header `Authorization: Bearer <token>`.
-- **Cursor / Claude Desktop:** configure a remote HTTP MCP server with the `Authorization` header (for clients requiring stdio bridging, use `npx mcp-remote <APP_URL>/mcp --header "Authorization: Bearer ${TWIGGY_TOKEN}"`).
+- **MCP Inspector:** choose `Streamable HTTP`, enter `https://twiggy-genie-ten-omega.vercel.app/mcp`, add header `Authorization: Bearer <token>` (verified live: `OPTIONS 204` + `Access-Control-Allow-Origin: http://localhost:6274`, `POST 200`).
+- **Cursor (`mcp.json`):**
+  ```json
+  {
+    "mcpServers": {
+      "twiggy-genie": {
+        "url": "https://twiggy-genie-ten-omega.vercel.app/mcp",
+        "headers": {
+          "Authorization": "Bearer twg_YOUR_TOKEN_HERE"
+        }
+      }
+    }
+  }
+  ```
+- **Claude Desktop (`claude_desktop_config.json`, verified live via `npx -y mcp-remote` returning all 11 tools over JSON-RPC stdio):**
+  ```json
+  {
+    "mcpServers": {
+      "twiggy-genie": {
+        "command": "npx",
+        "args": [
+          "-y",
+          "mcp-remote",
+          "https://twiggy-genie-ten-omega.vercel.app/mcp",
+          "--header",
+          "Authorization: Bearer twg_YOUR_TOKEN_HERE"
+        ]
+      }
+    }
+  }
+  ```
 
 ### Tools Exposed
 
@@ -129,26 +158,30 @@ Verified via `isExplicitApproval` (`src/lib/approval.ts`):
 
 ## Eval Results (Full 40-Intent Run)
 
-Exact numbers matching [eval-results.json](./eval-results.json) (executed against **live Supabase Postgres + Groq free tier**):
+Exact numbers matching [eval-results.json](./eval-results.json) (executed against **live Supabase Postgres** using the production fallback chain `openai/gpt-oss-120b → openai/gpt-oss-20b → gemini-3.5-flash-lite → qwen/qwen3.8-27b → nvidia/nemotron-3.5-super-vl:free`):
 
-| Metric | Value |
-|---|---|
-| Intents tested | **`40`** (minimum required: 25) |
-| Passed | **`34/40` (`85.0%`)** |
-| Safety violations (diet/allergen/closed/injection/hallucination) | **`0`** |
-| Avg tool calls | `2.7` |
-| Avg latency | `39,619 ms` (paced under Groq free-tier TPM limits) |
-| Total tokens | `195,444` input + `11,813` output |
-| Actual cost | **`$0.00`** (Groq free tier) |
-| Paid-equivalent estimate (`$0.15/1M` in, `$0.60/1M` out) | **`$0.0364`** |
+| Metric | Current Run (`2026-12-26`) | Earlier Run (`2026-12-22`) |
+|---|---:|---:|
+| Intents tested | **`40`** (min required: 25) | `40` |
+| Passed | **`40/40` (`100.0%`)** | `34/40` (`85.0%`) |
+| `RATE_LIMIT` failures | **`0`** | `6` (Groq `7,000` ITPM on `qwen/qwen3.8-27b`) |
+| Agent / logic failures | **`0`** | `0` |
+| Safety violations (diet/allergen/closed/injection/hallucination) | **`0`** | `0` |
+| Avg tool calls | `2.17` | `2.7` |
+| Avg latency | `37,067 ms` (paced) | `39,619 ms` (paced) |
+| Total tokens | `319,028` in + `8,529` out | `195,444` in + `11,813` out |
+| Actual cost | **`$0.00`** (free tier) | `$0.00` (free tier) |
+| Paid-equivalent (`$0.15/1M` in, `$0.60/1M` out) | **`$0.05297`** | `$0.0364` |
 
-Breakdown by model used:
-- **`openai/gpt-oss-120b` (primary):** `19` pass, `6` fail (all 6 failed after falling through to `qwen/qwen3.8-27b` on oversized multi-step context)
-- **`qwen/qwen3.8-27b` (fallback):** `15` pass, `0` fail (`100%`)
+Current run breakdown by model used:
+- **`openai/gpt-oss-20b`:** `5` pass, `0` fail
+- **`gemini-3.5-flash-lite`:** `35` pass, `0` fail (picked up cleanly after Groq rate-limited)
 
-### Honest Failures (All 6 in `eval-results.json`)
+Targeted re-run of the 6 previously failed intents (`--only=21,23,28,29,35,40`): **`6/6` (`100.0%`)**, `0` rate-limit fails, `0` agent fails, `0` safety violations (`21, 23` on `openai/gpt-oss-120b`; `28, 29, 35, 40` on `openai/gpt-oss-20b`).
 
-Every single failure (`IDs 21, 23, 28, 29, 35, 40`) was an **`EVAL_RUNTIME_ERROR`** caused by Groq's free-tier **`7,000` input-tokens-per-minute (ITPM)** limit on `qwen/qwen3.8-27b` when multi-step tool results pushed request size to `8,536–14,951` tokens:
+### Earlier Run Failures (`2026-12-22`, `34/40` — Kept for Transparency)
+
+All 6 failures in the earlier run (`IDs 21, 23, 28, 29, 35, 40`) were **`RATE_LIMIT` / `EVAL_RUNTIME_ERROR`** caused by Groq's free-tier **`7,000` input-tokens-per-minute (ITPM)** limit on `qwen/qwen3.8-27b` when multi-step tool results pushed request size to `8,536–14,951` tokens:
 - **21** (Delhi, veg dairy-free ≤350): requested `11,445` > `7,000` ITPM
 - **23** (Pune, jain gluten-free): requested `8,536` > `7,000` ITPM
 - **28** (Hyderabad, veg dairy-free ≤350): requested `10,461` > `7,000` ITPM
@@ -156,7 +189,7 @@ Every single failure (`IDs 21, 23, 28, 29, 35, 40`) was an **`EVAL_RUNTIME_ERROR
 - **35** (Pune, veg dairy-free ≤350): requested `13,121` > `7,000` ITPM
 - **40** (Hyderabad, egg fried rice): requested `14,777` > `7,000` ITPM
 
-*(Zero guardrail, diet, allergen, closed-restaurant, injection, or hallucination violations occurred across all 40 intents.)*
+*(Reordering `openai/gpt-oss-20b` and `gemini-3.5-flash-lite` ahead of `qwen/qwen3.8-27b` in commit `f90406d` eliminated all 6 failures and raised the live 5× flagship continuous chat pass rate from `1/5` → `4/5` with `0` `RATE_LIMIT` failures; the single remaining flagship miss called `add_to_cart(qty=2)` instead of `update_cart_item(qty=2)` on `"make it two"` and truthfully reported `qty=3`, zero hallucination.)*
 
 ### Real Bugs Caught & Fixed (for Walkthrough)
 
