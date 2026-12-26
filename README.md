@@ -21,7 +21,7 @@ pnpm dev                  # http://localhost:3000 (MCP endpoint at /mcp)
 ```bash
 pnpm typecheck                                  # tsc --noEmit
 pnpm lint                                       # eslint .
-pnpm test                                       # vitest run (67 unit tests)
+pnpm test                                       # vitest run (74 unit tests)
 pnpm build                                      # next build
 pnpm exec tsx scripts/test-integration.ts       # live Supabase 10-suite test
 pnpm smoke:mcp                                  # live /mcp test via official SDK client
@@ -123,7 +123,7 @@ curl -X POST http://localhost:3000/api/eval/token \
 | G3 Live order tracking via SSE | Done | `/api/orders/[id]/events`, Live Order card |
 | Public Vercel deployment | Done | Live at `https://twiggy-genie-ten-omega.vercel.app/` (`dub1`, incognito `200`, no login wall) |
 | Bonus: Hinglish (`haan kar do`, `nahi mat karo`, `badal diya`, etc.) | Done | `10/10` phrase check verified in `src/lib/approval.ts` |
-| Bonus: Time-of-day IST safe suggestions | Done | `/api/suggestions` (breakfast/lunch/snack/dinner/late-night) on empty Chat |
+| Bonus: Time-of-day IST + Weather safe suggestions | Done | `/api/suggestions` + Open-Meteo (no key, 3 s timeout, 30 min in-memory cache; only city centroid lat/lng sent, never user data) |
 | Bonus: Voice ordering (Web Speech API + `speechSynthesis`) | Partial | Mic button + `Voice off/on` toggle live; graceful typed fallback (real Android mic test pending) |
 | Bonus: Group orders via shared link | Not built | — |
 
@@ -154,6 +154,12 @@ Measured against `https://twiggy-genie-ten-omega.vercel.app/mcp` (MCP connect: *
   - Unit tests (`tests/speech.test.ts`): markdown, code fences/tool JSON, IDs (`D1823`, `R007`, UUIDs, `conf-*`), `₹` amounts, Hinglish, length cap.
   - Automated Playwright test (`scripts/test-voice.ts`, mocked `SpeechRecognition` + `speechSynthesis` against live HTTPS): unsupported browser fallback, permission denied, `no-speech`/empty transcript, clear-chat + spoken `"yes"` → `0` orders, full mocked voice order → `1` order, cleaned spoken text, `cancel()` on send / tab hidden / toggle off.
 - **What was NOT tested:** Real-microphone testing has **not** yet been run manually on desktop Chrome or Android Chrome by the author *(update this line with your device and browser once you run the manual script)*. Background noise accuracy, Bluetooth headsets, iOS Safari voice quirks, and long Hinglish code-switching on real mics were not tested.
+
+## Weather-Aware Suggestions (Open-Meteo)
+
+- **Data source:** [Open-Meteo](https://open-meteo.com/) free forecast API (no API key required, `3 s` timeout, `30 min` in-memory cache per city). On failure or timeout, `/api/suggestions` never throws and cleanly falls back to IST time-of-day picks (`weather_used: false`).
+- **Privacy:** Only the **city centroid `lat`/`lng`** (derived from seeded restaurants) is sent to Open-Meteo—never user email, street address, diet, allergens, or profile ID.
+- **Safety:** Every weather-matched candidate (`is_raining` or `< 20°C` → warm comfort/fried snacks; `> 33°C` → cold/light dishes; otherwise IST time-slot only) passes through the exact same `evaluateDishSafety()` guardrail used by `add_to_cart` (diet, allergens, open status, budget). Restaurant descriptions are never selected.
 
 ## Hinglish Verification (10 Phrases)
 

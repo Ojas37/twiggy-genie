@@ -122,6 +122,8 @@ interface TimeSuggestions {
   greeting: string;
   label: string;
   city: string;
+  weather_used?: boolean;
+  reason?: string | null;
   suggestions: Array<{
     dish_id: string;
     name: string;
@@ -1546,6 +1548,14 @@ export default function GenieApp() {
                           ? `${timeSuggestions.label} safe for your profile in ${timeSuggestions.city}, or type your own craving.`
                           : "Pick a prompt below or type your own craving."}
                       </p>
+                      {timeSuggestions?.weather_used && timeSuggestions.reason && (
+                        <p
+                          data-testid="weather-reason"
+                          className="text-tg-xs font-medium text-orange-700"
+                        >
+                          {timeSuggestions.reason}
+                        </p>
+                      )}
                     </div>
 
                     {timeSuggestions && timeSuggestions.suggestions.length > 0 && (
