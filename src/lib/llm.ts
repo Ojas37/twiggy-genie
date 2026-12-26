@@ -78,14 +78,19 @@ export function buildLlmCandidates(): LlmCandidate[] {
   const candidates: LlmCandidate[] = [];
 
   const groqKey = process.env.LLM_API_KEY;
-  if (groqKey && !groqKey.includes("replace_with")) {
-    const groq = createGroq({ apiKey: groqKey });
-    const primary = process.env.LLM_MODEL || "openai/gpt-oss-120b";
-    const fallback = process.env.LLM_FALLBACK_MODEL || "qwen/qwen3.8-27b";
-    const groqIds = [...new Set([primary, fallback, "openai/gpt-oss-20b"])].filter(
-      Boolean
-    );
-    for (const id of groqIds) {
+  const groq =
+    groqKey && !groqKey.includes("replace_with")
+      ? createGroq({ apiKey: groqKey })
+      : null;
+
+  const primary = process.env.LLM_MODEL || "openai/gpt-oss-120b";
+  const fallback = process.env.LLM_FALLBACK_MODEL || "qwen/qwen3.8-27b";
+  const fastToolModel = "openai/gpt-oss-20b";
+
+  if (groq) {
+    // Prefer reliable tool-calling models (gpt-oss-120b, gpt-oss-20b) before qwen/qwen3.8-27b,
+    // which has a tighter 7,000 ITPM cap and dropped tool calls during live multi-turn fallback.
+    for (const id of [...new Set([primary, fastToolModel])]) {
       candidates.push({ id, provider: "groq", model: groq(id) });
     }
   }
@@ -104,6 +109,10 @@ export function buildLlmCandidates(): LlmCandidate[] {
       provider: "gemini",
       model: gemini(geminiModel),
     });
+  }
+
+  if (groq && fallback && fallback !== primary && fallback !== fastToolModel) {
+    candidates.push({ id: fallback, provider: "groq", model: groq(fallback) });
   }
 
   // Optional backup provider: OpenRouter free models.

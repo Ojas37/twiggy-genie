@@ -295,6 +295,25 @@ export function checkGroundedReply(
     return buildTruthfulFallback("preview", mergedCtx, hinglish);
   }
 
+  // Catch hallucinated "restaurant isn't open" / "can't preview" replies when preview_order actually succeeded.
+  if (
+    succeeded("preview_order") &&
+    !traces.some(
+      (t) =>
+        !t.ok &&
+        (t.output as { error?: { code?: string } } | undefined)?.error?.code ===
+          "RESTAURANT_CLOSED"
+    ) &&
+    /\b(isn'?t|is\s+not|currently)\s+(?:open|accepting)|\brestaurant\s+is\s+closed\b|\bcan(?:'t|not)\s+preview\b/i.test(
+      text
+    )
+  ) {
+    const okSummary = summarizeCompletedMutations(
+      traces.map((t) => ({ name: t.name, ok: t.ok, output: t.output ?? {} }))
+    );
+    if (okSummary) return okSummary;
+  }
+
   if (CART_MUTATION_CLAIM_RE.test(text) && !isNegatedSentence(CART_MUTATION_CLAIM_RE)) {
     const returnedItems = getReturnedCartItems(traces);
     if (!returnedItems) {

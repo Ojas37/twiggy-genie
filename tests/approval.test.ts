@@ -211,6 +211,27 @@ describe("groundedness and fallback summary guards", () => {
     expect(
       checkGroundedReply("I couldn't replace D1815 because of your ₹300 limit.", [])
     ).toBeNull();
+
+    // Hallucinated "restaurant isn't open" when preview_order actually succeeded is replaced with real preview summary
+    const falseClosed = checkGroundedReply(
+      "I can't place the order right now because the restaurant isn't open, so I can't preview it.",
+      [
+        {
+          name: "preview_order",
+          ok: true,
+          output: {
+            confirmation_id: "conf-real-123",
+            total: 184,
+            eta_minutes: 27,
+            restaurant: { name: "Urban Junction 109" },
+            high_value: false,
+          },
+        },
+      ]
+    );
+    expect(falseClosed).toContain("conf-real-123");
+    expect(falseClosed).toContain("₹184");
+    expect(falseClosed).toContain("Urban Junction 109");
   });
 
   it("extracts and resolves numbered options including English and Hinglish ordinals", () => {
