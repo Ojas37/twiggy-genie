@@ -21,7 +21,7 @@ pnpm dev                  # http://localhost:3000 (MCP endpoint at /mcp)
 ```bash
 pnpm typecheck                                  # tsc --noEmit
 pnpm lint                                       # eslint .
-pnpm test                                       # vitest run (62 unit tests)
+pnpm test                                       # vitest run (67 unit tests)
 pnpm build                                      # next build
 pnpm exec tsx scripts/test-integration.ts       # live Supabase 10-suite test
 pnpm smoke:mcp                                  # live /mcp test via official SDK client
@@ -143,6 +143,17 @@ Measured against `https://twiggy-genie-ten-omega.vercel.app/mcp` (MCP connect: *
 | `get_profile` | 30 | `174 ms` | `216 ms` | `346 ms` |
 
 `place_order` on live Vercel (`229 ms`, measured from India client → Vercel `dub1` `/mcp place_order` → Supabase `aws-1-eu-west-1`, order `f9129360-2811-4e9c-9428-f4c0708672eb`).
+
+## Voice Ordering (Web Speech API)
+
+- **How it works:** Uses browser `SpeechRecognition` (`lang = "en-IN"`) for input and `speechSynthesis` (`lang = "en-IN"`) for optional spoken replies (**Voice off / Voice on** toggle). Recognized speech is placed in the message box for review—**it never auto-sends**, and spoken `"yes"` goes through the exact same server-side preview & confirmation gate as typed input.
+- **Speech output cleaning (`src/lib/speech.ts`):** `cleanTextForSpeech()` strips markdown, code fences, tool JSON, dish IDs (`D1823`), restaurant IDs (`R007`), confirmation IDs, and UUIDs, and reads `₹` amounts as `"<amount> rupees"`. Speech stops automatically when a new message is sent, when the tab becomes hidden (`visibilitychange`), when chat is cleared, or when Voice is toggled off.
+- **Supported browsers:** Chrome (desktop & Android), Edge, and Safari (limited WebKit support). Firefox lacks `SpeechRecognition` by default; the mic button never throws and shows a short fallback note to type instead.
+- **How to enable the mic:** Open the HTTPS site (`https://twiggy-genie-ten-omega.vercel.app`) → tap the mic button next to the chat box → click **Allow** when Chrome asks for microphone permission. If denied, re-enable it from the lock/tune icon in the address bar → **Site settings → Microphone → Allow**.
+- **What was tested:**
+  - Unit tests (`tests/speech.test.ts`): markdown, code fences/tool JSON, IDs (`D1823`, `R007`, UUIDs, `conf-*`), `₹` amounts, Hinglish, length cap.
+  - Automated Playwright test (`scripts/test-voice.ts`, mocked `SpeechRecognition` + `speechSynthesis` against live HTTPS): unsupported browser fallback, permission denied, `no-speech`/empty transcript, clear-chat + spoken `"yes"` → `0` orders, full mocked voice order → `1` order, cleaned spoken text, `cancel()` on send / tab hidden / toggle off.
+- **What was NOT tested:** Real-microphone testing has **not** yet been run manually on desktop Chrome or Android Chrome by the author *(update this line with your device and browser once you run the manual script)*. Background noise accuracy, Bluetooth headsets, iOS Safari voice quirks, and long Hinglish code-switching on real mics were not tested.
 
 ## Hinglish Verification (10 Phrases)
 

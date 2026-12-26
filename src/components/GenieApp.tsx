@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import OrderStepper from "./OrderStepper";
 import SafeMarkdown from "./SafeMarkdown";
+import { cleanTextForSpeech } from "@/lib/speech";
 
 type Diet = "veg" | "jain" | "eggetarian" | "nonveg";
 
@@ -138,7 +139,7 @@ interface SpeechRecLike {
   start: () => void;
   stop: () => void;
   onresult: ((ev: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null;
-  onerror: (() => void) | null;
+  onerror: ((ev?: { error?: string }) => void) | null;
   onend: (() => void) | null;
 }
 
@@ -328,17 +329,32 @@ export default function GenieApp() {
     }
   }, []);
 
+  const stopSpeaking = useCallback(() => {
+    if (typeof window !== "undefined" && "speechSynthesis" in window) {
+      window.speechSynthesis.cancel();
+    }
+  }, []);
+
+  useEffect(() => {
+    const onVisibilityChange = () => {
+      if (document.hidden) {
+        stopSpeaking();
+      }
+    };
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    return () => {
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+      stopSpeaking();
+      recognitionRef.current?.stop();
+    };
+  }, [stopSpeaking]);
+
   const speakText = useCallback(
     (raw: string) => {
       if (!speakReplies || typeof window === "undefined" || !("speechSynthesis" in window)) {
         return;
       }
-      const clean = raw
-        .replace(/[*`]/g, "")
-        .replace(/#+\s*/g, "")
-        .replace(/\s+/g, " ")
-        .trim()
-        .slice(0, 400);
+      const clean = cleanTextForSpeech(raw, 400);
       if (!clean) return;
       window.speechSynthesis.cancel();
       const utter = new SpeechSynthesisUtterance(clean);
@@ -365,6 +381,7 @@ export default function GenieApp() {
       return;
     }
     try {
+      stopSpeaking();
       const rec = new Ctor();
       rec.lang = "en-IN";
       rec.interimResults = false;
@@ -374,10 +391,23 @@ export default function GenieApp() {
         if (transcript) {
           setInput(transcript);
           setVoiceNote(`Heard: "${transcript}" — review or press Send.`);
+        } else {
+          setVoiceNote("No speech heard — try again or type instead.");
         }
       };
-      rec.onerror = () => {
-        setVoiceNote("Could not capture audio. Check mic permission or type instead.");
+      rec.onerror = (ev) => {
+        const code = ev?.error ?? "";
+        if (code === "not-allowed" || code === "service-not-allowed") {
+          setVoiceNote(
+            "Microphone permission denied — allow mic access in browser settings or type instead."
+          );
+        } else if (code === "no-speech") {
+          setVoiceNote("No speech heard — try again or type instead.");
+        } else if (code === "audio-capture") {
+          setVoiceNote("No microphone found — please type instead.");
+        } else {
+          setVoiceNote("Could not capture audio. Check mic permission or type instead.");
+        }
         setListening(false);
       };
       rec.onend = () => {
@@ -631,6 +661,7 @@ export default function GenieApp() {
   const sendMessage = async (textOverride?: string) => {
     const content = (textOverride ?? input).trim();
     if (!content || sending) return;
+    stopSpeaking();
     setInput("");
     setBannerError(null);
     setSending(true);
@@ -790,6 +821,7 @@ export default function GenieApp() {
   };
 
   const handleClearChat = async () => {
+    stopSpeaking();
     await fetch("/api/chats", { method: "DELETE" });
     setMessages([]);
     setChatId(null);
@@ -1464,9 +1496,7 @@ export default function GenieApp() {
                     title="Toggle spoken replies"
                     onClick={() => {
                       setSpeakReplies((prev) => {
-                        if (prev && typeof window !== "undefined" && "speechSynthesis" in window) {
-                          window.speechSynthesis.cancel();
-                        }
+                        if (prev) stopSpeaking();
                         return !prev;
                       });
                     }}
