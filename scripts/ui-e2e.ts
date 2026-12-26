@@ -435,13 +435,27 @@ async function runScenarios(browser: Browser) {
     const page2 = await ctx.newPage();
     attachConsoleWatch(page2, "S3-tab2");
     await page2.goto(BASE_URL, { waitUntil: "networkidle" });
-    await page2.evaluate(async () => {
-      await fetch("/api/cart", {
+    const mutated = await page2.evaluate(async () => {
+      const cartRes = await fetch("/api/cart");
+      const cartJson = (await cartRes.json()) as {
+        items?: Array<{ dish_id: string; quantity: number }>;
+      };
+      const target = cartJson.items?.[0];
+      if (!target) return { ok: false, reason: "empty_cart" };
+      const updRes = await fetch("/api/cart", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "update", dish_id: "D0001", quantity: 2 }),
+        body: JSON.stringify({
+          action: "update",
+          dish_id: target.dish_id,
+          quantity: target.quantity + 1,
+        }),
       });
+      return { ok: updRes.ok, status: updRes.status, dish_id: target.dish_id };
     });
+    if (!mutated.ok) {
+      throw new Error(`Tab 2 cart mutation failed: ${JSON.stringify(mutated)}`);
+    }
     await page.getByRole("button", { name: "Confirm & Place" }).click();
     await page.waitForTimeout(1500);
     const dbE = await dbSnapshot(u.userId);
@@ -538,7 +552,7 @@ async function runScenarios(browser: Browser) {
     const dbMid = await dbSnapshot(u.userId);
     const s4d2 = await shot(page, "s4-hv-second-confirm");
     await page.getByRole("button", { name: "Confirm & Place" }).click();
-    await page.getByText("Live Order").waitFor({ timeout: 20_000 });
+    await page.getByRole("heading", { name: "Live Order" }).waitFor({ timeout: 20_000 });
     const dbAfterHv = await dbSnapshot(u.userId);
     const s4d3 = await shot(page, "s4-hv-placed");
     record({
@@ -596,7 +610,7 @@ async function runScenarios(browser: Browser) {
     await page.reload({ waitUntil: "networkidle" });
     await page.getByRole("button", { name: "Preview Order" }).click();
     await page.getByRole("button", { name: "Confirm & Place" }).click();
-    await page.getByText("Live Order").waitFor({ timeout: 20_000 });
+    await page.getByRole("heading", { name: "Live Order" }).waitFor({ timeout: 20_000 });
     await page.waitForTimeout(16_500);
     const latestOrderId = (await dbSnapshot(u.userId)).orderIds[1]?.id;
     const cancelRes = await page.evaluate(async (oid) => {

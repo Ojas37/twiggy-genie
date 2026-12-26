@@ -8,6 +8,7 @@ import {
   checkGroundedReply,
   checkPlaceOrderGate,
   extractOfferedOptions,
+  formatCartSummaryForLlm,
   isExplicitApproval,
   resolveNumberedOption,
   stripModelControlTokens,
@@ -243,16 +244,7 @@ export async function POST(req: NextRequest) {
   ]);
 
   const profile = profileRows[0];
-  const cartSummary =
-    liveCart && liveCart.items.length > 0
-      ? `${liveCart.restaurant?.name ?? "Restaurant"} (${liveCart.restaurant?.id ?? ""}): ${liveCart.items
-          .map((i) => `${i.quantity}× ${i.name} (${i.dish_id}, ₹${i.price} each, spice=${i.spice_level})`)
-          .join(", ")} | total=₹${liveCart.total}${
-          liveCart.limits.max_total !== null
-            ? ` | hard_cap=₹${liveCart.limits.max_total}`
-            : ""
-        }`
-      : "empty";
+  const cartSummary = formatCartSummaryForLlm(liveCart);
   const optionLine = resolvedOption
     ? `\n- Resolved numbered option from previous reply: option ${resolvedOption.index} -> exact dish_id=${resolvedOption.dish_id} (${resolvedOption.label}). Use this exact dish_id (never substitute another dish_id).`
     : lastOfferedOptions.length > 0

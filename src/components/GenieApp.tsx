@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import GroupHostPanel from "./GroupHostPanel";
 import OrderStepper from "./OrderStepper";
 import SafeMarkdown from "./SafeMarkdown";
 import { cleanTextForSpeech } from "@/lib/speech";
@@ -34,6 +35,10 @@ interface CartItem {
   spice_level: number;
   allergens: string[];
   prep_minutes: number;
+  owner_key?: string;
+  owner_label?: string;
+  owner_name?: string;
+  is_host?: boolean;
 }
 
 interface CartSnapshot {
@@ -41,6 +46,8 @@ interface CartSnapshot {
   items: CartItem[];
   total: number;
   eta_minutes: number;
+  has_friend_items?: boolean;
+  group_order_id?: string | null;
   limits: {
     profile_budget: number;
     max_total: number | null;
@@ -910,6 +917,14 @@ export default function GenieApp() {
   };
 
   const handleClearCart = async () => {
+    if (
+      cart?.has_friend_items &&
+      !window.confirm(
+        "This cart contains friends' group order items. Clear the entire cart?"
+      )
+    ) {
+      return;
+    }
     setPreview(null);
     setHvConfirmStep(false);
     const res = await fetch("/api/cart", { method: "DELETE" });
@@ -991,9 +1006,10 @@ export default function GenieApp() {
           <ul className="divide-y divide-stone-100 text-tg-xs">
             {cart.items.map((item) => (
               <li
-                key={item.dish_id}
+                key={`${item.dish_id}:${item.owner_key ?? "host"}`}
                 data-dish-id={item.dish_id}
                 data-quantity={item.quantity}
+                data-owner-key={item.owner_key ?? "host"}
                 className="space-y-1.5 py-2.5"
               >
                 <div className="flex items-start justify-between gap-3">
@@ -1005,6 +1021,13 @@ export default function GenieApp() {
                   </span>
                 </div>
                 <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                  {cart.has_friend_items && (
+                    <span className="rounded bg-stone-200 px-1.5 py-0.5 font-medium text-stone-800">
+                      {item.is_host === false
+                        ? (item.owner_name ?? item.owner_label ?? "Friend")
+                        : "Host"}
+                    </span>
+                  )}
                   <span className="rounded bg-stone-100 px-1.5 py-0.5 font-mono text-stone-700">
                     {item.dish_id}
                   </span>
@@ -1812,6 +1835,10 @@ export default function GenieApp() {
                 {renderCartBody()}
               </div>
               {renderLiveOrderCard()}
+              <GroupHostPanel
+                defaultRestaurantId={cart?.restaurant?.id}
+                onCheckedOut={refreshCart}
+              />
             </aside>
 
             {/* Mobile/Tablet Collapsible Bottom Cart Bar & Sheet (<1024px) */}

@@ -294,21 +294,31 @@ export async function sendOrderConfirmationEmail(
     : null;
 
   const itemLinesText = itemRows
-    .map(
-      (i) =>
-        `- ${i.quantity}× ${stripCrlf(i.name)} (${stripCrlf(i.dishId)}): ₹${i.price * i.quantity}`
-    )
+    .map((i) => {
+      const ownerTag =
+        i.ownerKey !== "host" && i.ownerName ? ` [${stripCrlf(i.ownerName)}]` : "";
+      return `- ${i.quantity}× ${stripCrlf(i.name)}${ownerTag} (${stripCrlf(i.dishId)}): ₹${i.price * i.quantity}`;
+    })
     .join("\n");
 
   const itemLinesHtml = itemRows
-    .map(
-      (i) =>
-        `<li>${i.quantity}&times; ${escapeHtml(stripCrlf(i.name))} (<code>${escapeHtml(stripCrlf(i.dishId))}</code>): &#8377;${i.price * i.quantity}</li>`
-    )
+    .map((i) => {
+      const ownerTag =
+        i.ownerKey !== "host" && i.ownerName
+          ? ` <em>[${escapeHtml(stripCrlf(i.ownerName))}]</em>`
+          : "";
+      return `<li>${i.quantity}&times; ${escapeHtml(stripCrlf(i.name))}${ownerTag} (<code>${escapeHtml(stripCrlf(i.dishId))}</code>): &#8377;${i.price * i.quantity}</li>`;
+    })
     .join("");
+
+  const groupLineText =
+    order.groupParticipantCount && order.groupParticipantCount > 0
+      ? `Group order with ${order.groupParticipantCount} people`
+      : null;
 
   const textBody = [
     `Your Twiggy Genie order is placed!`,
+    ...(groupLineText ? [groupLineText] : []),
     ``,
     `Order ID: ${order.id}`,
     `Restaurant: ${restName}`,
@@ -326,6 +336,7 @@ export async function sendOrderConfirmationEmail(
 
   const htmlBody = [
     `<h2>Your Twiggy Genie order is placed!</h2>`,
+    ...(groupLineText ? [`<p><strong>${escapeHtml(groupLineText)}</strong></p>`] : []),
     `<p><strong>Order ID:</strong> ${escapeHtml(order.id)}<br/>`,
     `<strong>Restaurant:</strong> ${escapeHtml(restName)}<br/>`,
     `<strong>Total:</strong> &#8377;${order.total}<br/>`,

@@ -199,21 +199,28 @@ function buildTruthfulFallback(
 
 function getReturnedCartItems(
   traces: ReadonlyArray<GroundingTrace>
-): Array<{ dish_id: string; quantity: number }> | null {
+): Array<{ dish_id: string; quantity: number; owner_key?: string; is_host?: boolean }> | null {
   for (let i = traces.length - 1; i >= 0; i -= 1) {
     const t = traces[i];
     if (!t.ok || (t.name !== "add_to_cart" && t.name !== "update_cart_item")) {
       continue;
     }
     const out = (t.output ?? {}) as {
-      items?: Array<{ dish_id?: string; quantity?: number }>;
+      items?: Array<{
+        dish_id?: string;
+        quantity?: number;
+        owner_key?: string;
+        is_host?: boolean;
+      }>;
     };
     if (Array.isArray(out.items)) {
       return out.items
-        .filter((it) => typeof it.dish_id === "string")
+        .filter((it) => typeof it.dish_id === "string" && it.is_host !== false && (it.owner_key ?? "host") === "host")
         .map((it) => ({
           dish_id: it.dish_id!,
           quantity: typeof it.quantity === "number" ? it.quantity : 1,
+          owner_key: it.owner_key ?? "host",
+          is_host: true,
         }));
     }
   }
@@ -234,6 +241,37 @@ function findLastToolError(
 
 export function stripModelControlTokens(text: string): string {
   return text.replace(/<\|[^|]*\|>/g, "").trim();
+}
+
+export function formatCartSummaryForLlm(
+  liveCart: {
+    restaurant?: { name: string; id: string } | null;
+    items: Array<{
+      quantity: number;
+      name: string;
+      dish_id: string;
+      price: number;
+      spice_level: number;
+      is_host?: boolean;
+      owner_label?: string;
+    }>;
+    total: number;
+    limits: { max_total: number | null };
+  } | null
+): string {
+  if (!liveCart || liveCart.items.length === 0) return "empty";
+  return `${liveCart.restaurant?.name ?? "Restaurant"} (${liveCart.restaurant?.id ?? ""}): ${liveCart.items
+    .map(
+      (i) =>
+        `${i.quantity}× ${i.name} (${i.dish_id}, ₹${i.price} each, spice=${i.spice_level}${
+          i.is_host === false ? `, ${i.owner_label ?? "Friend"} [read-only]` : ""
+        })`
+    )
+    .join(", ")} | total=₹${liveCart.total}${
+    liveCart.limits.max_total !== null
+      ? ` | hard_cap=₹${liveCart.limits.max_total}`
+      : ""
+  }`;
 }
 
 const ORDER_PLACED_CLAIM_RE =

@@ -21,7 +21,7 @@ pnpm dev                  # http://localhost:3000 (MCP endpoint at /mcp)
 ```bash
 pnpm typecheck                                  # tsc --noEmit
 pnpm lint                                       # eslint .
-pnpm test                                       # vitest run (74 unit tests)
+pnpm test                                       # vitest run (82 unit tests)
 pnpm build                                      # next build
 pnpm exec tsx scripts/test-integration.ts       # live Supabase 10-suite test
 pnpm smoke:mcp                                  # live /mcp test via official SDK client
@@ -125,7 +125,7 @@ curl -X POST http://localhost:3000/api/eval/token \
 | Bonus: Hinglish (`haan kar do`, `nahi mat karo`, `badal diya`, etc.) | Done | `10/10` phrase check verified in `src/lib/approval.ts` |
 | Bonus: Time-of-day IST + Weather safe suggestions | Done | `/api/suggestions` + Open-Meteo (no key, 3 s timeout, 30 min in-memory cache; only city centroid lat/lng sent, never user data) |
 | Bonus: Voice ordering (Web Speech API + `speechSynthesis`) | Partial | Mic button + `Voice off/on` toggle live; graceful typed fallback (real Android mic test pending) |
-| Bonus: Group orders via shared link | Not built | — |
+| Bonus: Group orders via shared link (`/g#<token>`) | Built on `feat/group-orders` (pending merge/live deploy) | [docs/GROUP_ORDERS.md](./docs/GROUP_ORDERS.md), `scripts/test-group-orders.ts` (`22/22`), `scripts/e2e-group-orders.ts` (3-context E2E pass on dev DB) |
 
 ## Live Production Latency (30 Calls per Tool, `dub1` ↔ `eu-west-1`)
 
@@ -154,6 +154,17 @@ Measured against `https://twiggy-genie-ten-omega.vercel.app/mcp` (MCP connect: *
   - Unit tests (`tests/speech.test.ts`): markdown, code fences/tool JSON, IDs (`D1823`, `R007`, UUIDs, `conf-*`), `₹` amounts, Hinglish, length cap.
   - Automated Playwright test (`scripts/test-voice.ts`, mocked `SpeechRecognition` + `speechSynthesis` against live HTTPS): unsupported browser fallback, permission denied, `no-speech`/empty transcript, clear-chat + spoken `"yes"` → `0` orders, full mocked voice order → `1` order, cleaned spoken text, `cancel()` on send / tab hidden / toggle off.
 - **What was NOT tested:** Real-microphone testing has **not** yet been run manually on desktop Chrome or Android Chrome by the author *(update this line with your device and browser once you run the manual script)*. Background noise accuracy, Bluetooth headsets, iOS Safari voice quirks, and long Hinglish code-switching on real mics were not tested.
+
+## Group Orders (Branch `feat/group-orders`, Pending Merge)
+
+- **Design doc:** [docs/GROUP_ORDERS.md](./docs/GROUP_ORDERS.md) · **Live migration checklist:** [scripts/migrate-group-orders-live.md](./scripts/migrate-group-orders-live.md)
+- **How to try locally (dev DB):**
+  1. Log in as a host on `/` (e.g. `veg@demo.test` / `twiggy-demo-123`).
+  2. Click **Start a group order** in the right sidebar, pick an open restaurant (e.g. `R001`), and click **Create link**.
+  3. Copy the `/g#<token>` share link and open it in two incognito windows (no account needed; token lives in the URL fragment with `Referrer-Policy: no-referrer`).
+  4. Join with different diets/allergens (display names `1–64` printable chars; e.g. `Aarav` veg, `Priya` nonveg + peanut allergy). Each guest sees only their own allergens and other guests' display name + diet badge; `add` enforces each owner's guardrails.
+  5. Host watches 3 s `?since=<version>` `304` polling updates, clicks **Lock** (can **Unlock** before placing) → **Checkout** → **Preview Order** → **Confirm & Place**. Order email reads `"Group order with N people"` (counting host + all friends with items in the order).
+- **Safety:** `owner_constraints` is stored per `cart_items` row (unique index `(cart_id, dish_id, owner_key)`), re-checked per owner on `placeOrder`, excluded from `get_order_history` (`owner_key = 'host'`), and never exposed as raw display names in MCP/LLM tool outputs (`"Friend 1"`, `"Friend 2"`, etc.).
 
 ## Weather-Aware Suggestions (Open-Meteo)
 

@@ -32,7 +32,7 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ error: "Unauthorized." }, { status: 401 });
   }
   try {
-    const cart = await viewCart(user);
+    const cart = await viewCart(user, { includeOwnerNames: true });
     return NextResponse.json(cart);
   } catch (err) {
     if (err instanceof CommerceError) {
@@ -101,6 +101,7 @@ export async function DELETE(req: NextRequest) {
         .update(carts)
         .set({
           restaurantId: null,
+          groupOrderId: null,
           sessionAllergens: [],
           maxTotal: null,
           version: rows[0].version + 1,

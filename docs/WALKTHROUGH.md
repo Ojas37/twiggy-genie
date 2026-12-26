@@ -54,4 +54,12 @@ During adversarial testing and live Playwright sessions, I caught **three** conc
 - `src/lib/llm.ts` — provider fallback chain + DB-backed 60 s chat lock
 - `src/lib/email.ts` — `after()` sends, 1/hr verify & 5/day order limits, CRLF/HTML escaping
 - `src/app/api/eval/token/route.ts` — contract endpoint, city/diet aliases, safe unknown allergens
-- `src/db/schema.ts` — 13-table schema + indexes + unique constraints
+- `src/db/schema.ts` — 16-table schema + indexes + unique constraints
+- `src/lib/groups.ts` & `docs/GROUP_ORDERS.md` — group orders (branch `feat/group-orders`, expand/contract migration)
+
+## 8. Group Orders Walkthrough Questions (5 crisp answers)
+1. **Why does each cart line carry its owner's constraints, and what stops a friend from bypassing them?** So mixed-diet groups (veg host + nonveg friend) never skip guardrails or wrongly reject a friend's dish at `placeOrder`. Constraints are stored server-side on join (no guest edit endpoint), re-checked on every add/edit and checkout/place, and no client/MCP API accepts `owner_constraints`.
+2. **What can a guest-link holder do, and what can they never reach?** View menu (no `description`), join once, edit/remove **own** items while unlocked, and view merged items (other guests' names + diet badges only, NO other allergens). Never see host email/address/profile/orders/other groups; per-group `twiggy_guest_<shortId>` cookie (`Path=/api/groups`) returns `401` on every non-group API and `/mcp`.
+3. **What happens if the host's profile changes between preview and place?** Host lines (`owner_constraints = null`) re-check against the host's *current* profile; friend lines keep checking against their saved constraints. Changing the host address alters `cart_hash` and forces a fresh preview.
+4. **Why polling instead of SSE for group updates on serverless?** 3 s conditional polling (`?since=<version>` → `304`) is stateless and avoids holding 11 concurrent Vercel Hobby invocations open (order tracking keeps its SSE route).
+5. **How do you stop someone from guessing or farming links?** 192-bit random token in the URL fragment (`/g#<token>`, never sent in GET), SHA-256 hashed at rest, `Referrer-Policy: no-referrer`, `GROUP_TTL_MINUTES` (120 m) expiry, host revoke, and IP/group rate limits.
