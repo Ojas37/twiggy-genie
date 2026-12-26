@@ -22,7 +22,7 @@ During adversarial testing and live Playwright sessions, I caught **three** conc
 3. **Tool execution:** `createMcpServer` (`src/lib/mcp-server.ts`) or `/api/chat` calls `src/lib/commerce.ts` (`addToCart`, `previewOrder`, `placeOrder`).
 4. **Guardrail check:** `evaluateDishSafety` and `checkBudget` (`src/lib/guardrails.ts`) validate open status, diet, union-only allergens (incl. session restrictions), and price caps inside the DB transaction.
 5. **DB transaction (`placeOrder` in `src/lib/commerce.ts`):** One joined SQL read validates confirmation + profile + cart + items + restaurant; conditional `UPDATE confirmations SET used_at = now() WHERE used_at IS NULL` prevents double orders; 4 pipelined writes insert `orders`, `order_items`, `email_outbox`, and clear `carts`/`cart_items`.
-6. **Email (`src/lib/email.ts`):** Scheduled via Next 16 `after()` so `place_order` returns immediately (`~67 ms` on Vercel `dub1` ↔ `eu-west-1`!). Enforces 1 email/order, max 5 order emails/recipient/day, 1 verify email/address/hour, CRLF stripping, and HTML escaping.
+6. **Email (`src/lib/email.ts`):** Scheduled via Next 16 `after()` so `place_order` returns immediately (`229 ms` measured end-to-end from India client → Vercel `dub1` `/mcp place_order` → Supabase `aws-1-eu-west-1`). Enforces 1 email/order, max 5 order emails/recipient/day, 1 verify email/address/hour, CRLF stripping, and HTML escaping.
 7. **SSE live tracking (`src/app/api/orders/[id]/events/route.ts`):** Streams status updates derived from `placed_at` (`computeOrderLifecycle` in `src/lib/commerce-math.ts`) every 3 s with auto-reconnect, updating both the inline chat card and sidebar `OrderStepper`.
 
 ## 5. Key architecture choices (short answers)
@@ -30,7 +30,7 @@ During adversarial testing and live Playwright sessions, I caught **three** conc
 - **Why a DB-backed 60 s chat lock?** An in-memory `Set` breaks across multiple Vercel instances and leaks permanently if a request crashes; `users.chat_locked_until` self-heals after 60 s and coordinates across instances.
 - **Why Supabase Transaction Pooler (`prepare: false`, `max: 5`)?** Serverless functions open short bursts of connections; PgBouncer port `6543` requires `prepare: false` (and `postgres@3.4.5` resolved a `4.3.0` timeout bug on 20 parallel transactions).
 - **How are prompt injections blocked?** Restaurant `description` is **never selected** in `searchRestaurants`, `getMenu`, `trackOrder`, or `getOrderHistory` SQL queries, and `sanitizeRestaurantForModel` strips it defensively before returning anything to MCP or the LLM.
-- **Why co-locate Vercel in `dub1`?** Supabase runs in `aws-1-eu-west-1` (Dublin); pinning `vercel.json` to `dub1` cut `place_order` from `~2.5 s` (India→Ireland) down to **`67 ms`** in production.
+- **Why co-locate Vercel in `dub1`?** Supabase runs in `aws-1-eu-west-1` (Dublin); pinning `vercel.json` to `dub1` keeps DB round-trips regional, bringing live `/mcp place_order` end-to-end latency down to **`229 ms`** (measured from India client → Vercel `dub1` → Supabase `aws-1-eu-west-1`).
 
 ## 6. 10 likely hard questions & crisp answers
 1. **What if two tabs click Confirm at once?** Only one wins the atomic `UPDATE confirmations SET used_at = ... WHERE used_at IS NULL`; the second sees `used_at IS NOT NULL` and hits `formatOrderReplay`, returning the exact same `order_id` (`20` parallel calls → `1` order, `1` outbox row).

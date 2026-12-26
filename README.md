@@ -21,7 +21,7 @@ pnpm dev                  # http://localhost:3000 (MCP endpoint at /mcp)
 ```bash
 pnpm typecheck                                  # tsc --noEmit
 pnpm lint                                       # eslint .
-pnpm test                                       # vitest run (61 unit tests)
+pnpm test                                       # vitest run (62 unit tests)
 pnpm build                                      # next build
 pnpm exec tsx scripts/test-integration.ts       # live Supabase 10-suite test
 pnpm smoke:mcp                                  # live /mcp test via official SDK client
@@ -88,7 +88,7 @@ curl -X POST http://localhost:3000/api/eval/token \
 | M4 Genie streaming agent + server-side preview approval gate | Done | Chat tab, `tests/approval.test.ts`, `/api/chat` |
 | M5 Shared guardrails (allergens + aliases, diet, budget, ₹2,000, injections) | Done | `tests/guardrails.test.ts`, `scripts/judge-sim.ts` |
 | M6 Eval script (all 40 intents, DB + trace checks, cost estimate) | Done | `pnpm eval`, [eval-results.json](./eval-results.json) |
-| E1–E7 Order confirmation email outbox + verification link | Done | `src/lib/email.ts`, `/api/auth/verify`, `after()` send verified live (`276 ms`, `outboxCount: 1`, `state: "sent"`); non-Gmail send succeeded (Inbox vs Spam confirmation pending) |
+| E1–E7 Order confirmation email outbox + verification link | Done | `src/lib/email.ts`, `/api/auth/verify`, `after()` send verified live (`outboxCount: 1`, `state: "sent"`); non-Gmail send succeeded (Inbox vs Spam confirmation pending) |
 | G1 Streaming tool-call trace UI | Done | Chat tab collapsible tool badges |
 | G2 Order history memory & clearable chat | Done | Orders tab (`still_safe`), Chat clear button |
 | G3 Live order tracking via SSE | Done | `/api/orders/[id]/events`, Live Order card |
@@ -113,7 +113,7 @@ Measured against `https://twiggy-genie-ten-omega.vercel.app/mcp` (MCP connect: *
 | `get_order_history` | 30 | `174 ms` | `202 ms` | `243 ms` |
 | `get_profile` | 30 | `174 ms` | `216 ms` | `346 ms` |
 
-`place_order` on live Vercel (`POST /api/orders` with `after()` email): **`276 ms`** (`httpStatus: 201`, `outboxCount: 1`, `state: "sent"`).
+`place_order` on live Vercel (`229 ms`, measured from India client → Vercel `dub1` `/mcp place_order` → Supabase `aws-1-eu-west-1`, order `f9129360-2811-4e9c-9428-f4c0708672eb`).
 
 ## Hinglish Verification (10 Phrases)
 
