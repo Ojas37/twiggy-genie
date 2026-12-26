@@ -124,6 +124,12 @@ interface TimeSuggestions {
   city: string;
   weather_used?: boolean;
   reason?: string | null;
+  weather?: {
+    temp_c: number;
+    is_raining: boolean;
+    condition: string;
+    source: string;
+  } | null;
   suggestions: Array<{
     dish_id: string;
     name: string;
@@ -1388,6 +1394,15 @@ export default function GenieApp() {
                 <span className="rounded-full bg-stone-100 px-2.5 py-0.5 font-medium text-stone-700">
                   {profile.city}
                 </span>
+                {timeSuggestions?.weather && (
+                  <span
+                    data-testid="header-weather"
+                    title={`Live weather in ${timeSuggestions.city} via Open-Meteo`}
+                    className="rounded-full bg-stone-100 px-2.5 py-0.5 font-medium text-stone-600 tg-tabular"
+                  >
+                    {Math.round(timeSuggestions.weather.temp_c)}°C · {timeSuggestions.weather.condition}
+                  </span>
+                )}
                 {profile.allergens.map((a) => (
                   <span
                     key={a}
