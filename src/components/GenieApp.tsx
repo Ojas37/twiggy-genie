@@ -147,16 +147,25 @@ interface TimeSuggestions {
   }>;
 }
 
+interface SpeechRecResultLike extends ArrayLike<{ transcript: string }> {
+  isFinal?: boolean;
+}
+
 interface SpeechRecLike {
   lang: string;
+  continuous: boolean;
   interimResults: boolean;
   maxAlternatives: number;
   start: () => void;
   stop: () => void;
-  onresult: ((ev: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null;
+  onresult:
+    | ((ev: { resultIndex?: number; results: ArrayLike<SpeechRecResultLike> }) => void)
+    | null;
   onerror: ((ev?: { error?: string }) => void) | null;
   onend: (() => void) | null;
 }
+
+const VOICE_SILENCE_MS = 5000;
 
 type SpeechRecCtor = new () => SpeechRecLike;
 
@@ -299,6 +308,30 @@ export default function GenieApp() {
   const [speakReplies, setSpeakReplies] = useState(false);
   const [voiceNote, setVoiceNote] = useState<string | null>(null);
   const recognitionRef = useRef<SpeechRecLike | null>(null);
+  const silenceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const voiceTranscriptRef = useRef("");
+  const voiceHadErrorRef = useRef(false);
+
+  const clearSilenceTimer = useCallback(() => {
+    if (silenceTimerRef.current) {
+      clearTimeout(silenceTimerRef.current);
+      silenceTimerRef.current = null;
+    }
+  }, []);
+
+  const stopListening = useCallback(() => {
+    clearSilenceTimer();
+    const rec = recognitionRef.current;
+    recognitionRef.current = null;
+    if (rec) {
+      try {
+        rec.stop();
+      } catch {
+        // Ignore if already stopped.
+      }
+    }
+    setListening(false);
+  }, [clearSilenceTimer]);
 
   const mcpUrl = origin ? `${origin}/mcp` : "/mcp";
   const cartItemCount = cart?.items.reduce((sum, i) => sum + i.quantity, 0) ?? 0;
@@ -360,9 +393,9 @@ export default function GenieApp() {
     return () => {
       document.removeEventListener("visibilitychange", onVisibilityChange);
       stopSpeaking();
-      recognitionRef.current?.stop();
+      stopListening();
     };
-  }, [stopSpeaking]);
+  }, [stopSpeaking, stopListening]);
 
   const speakText = useCallback(
     (raw: string) => {
@@ -382,8 +415,11 @@ export default function GenieApp() {
   const handleToggleMic = () => {
     setVoiceNote(null);
     if (listening) {
-      recognitionRef.current?.stop();
-      setListening(false);
+      const captured = voiceTranscriptRef.current;
+      stopListening();
+      if (captured) {
+        setVoiceNote(`Heard: "${captured}" — review or press Send.`);
+      }
       return;
     }
     const w = window as unknown as {
@@ -397,27 +433,66 @@ export default function GenieApp() {
     }
     try {
       stopSpeaking();
+      clearSilenceTimer();
+      voiceTranscriptRef.current = "";
+      voiceHadErrorRef.current = false;
+
       const rec = new Ctor();
       rec.lang = "en-IN";
-      rec.interimResults = false;
+      rec.continuous = true;
+      rec.interimResults = true;
       rec.maxAlternatives = 1;
+
+      const resetSilenceTimer = () => {
+        clearSilenceTimer();
+        silenceTimerRef.current = setTimeout(() => {
+          const captured = voiceTranscriptRef.current;
+          stopListening();
+          if (captured) {
+            setVoiceNote(`Heard: "${captured}" — review or press Send.`);
+          } else {
+            setVoiceNote("No speech heard — try again or type instead.");
+          }
+        }, VOICE_SILENCE_MS);
+      };
+
       rec.onresult = (ev) => {
-        const transcript = ev.results[0]?.[0]?.transcript?.trim() ?? "";
-        if (transcript) {
-          setInput(transcript);
-          setVoiceNote(`Heard: "${transcript}" — review or press Send.`);
-        } else {
-          setVoiceNote("No speech heard — try again or type instead.");
+        const finals: string[] = [];
+        const interims: string[] = [];
+        for (let i = 0; i < ev.results.length; i += 1) {
+          const res = ev.results[i];
+          const text = res?.[0]?.transcript?.trim() ?? "";
+          if (!text) continue;
+          // Treat missing isFinal (simple mocks) as final so both real Chrome and tests work.
+          if (res.isFinal === false) {
+            interims.push(text);
+          } else {
+            finals.push(text);
+          }
+        }
+        const combined = [...finals, ...interims].join(" ").replace(/\s+/g, " ").trim();
+        if (combined) {
+          voiceTranscriptRef.current = combined;
+          setInput(combined);
+          setVoiceNote(`Listening… "${combined}" (auto-stops after 5 s pause)`);
+          resetSilenceTimer();
         }
       };
       rec.onerror = (ev) => {
         const code = ev?.error ?? "";
+        voiceHadErrorRef.current = true;
+        clearSilenceTimer();
+        recognitionRef.current = null;
         if (code === "not-allowed" || code === "service-not-allowed") {
           setVoiceNote(
             "Microphone permission denied — allow mic access in browser settings or type instead."
           );
         } else if (code === "no-speech") {
-          setVoiceNote("No speech heard — try again or type instead.");
+          setVoiceNote(
+            voiceTranscriptRef.current
+              ? `Heard: "${voiceTranscriptRef.current}" — review or press Send.`
+              : "No speech heard — try again or type instead."
+          );
         } else if (code === "audio-capture") {
           setVoiceNote("No microphone found — please type instead.");
         } else if (code === "network") {
@@ -434,12 +509,24 @@ export default function GenieApp() {
         setListening(false);
       };
       rec.onend = () => {
+        clearSilenceTimer();
+        recognitionRef.current = null;
         setListening(false);
+        if (!voiceHadErrorRef.current) {
+          if (voiceTranscriptRef.current) {
+            setVoiceNote(`Heard: "${voiceTranscriptRef.current}" — review or press Send.`);
+          } else {
+            setVoiceNote("No speech heard — try again or type instead.");
+          }
+        }
       };
       recognitionRef.current = rec;
       setListening(true);
+      setVoiceNote("Listening… speak freely (auto-stops after 5 s pause).");
       rec.start();
+      resetSilenceTimer();
     } catch {
+      clearSilenceTimer();
       setVoiceNote("Voice input could not start — please type instead.");
       setListening(false);
     }
@@ -684,6 +771,7 @@ export default function GenieApp() {
   const sendMessage = async (textOverride?: string) => {
     const content = (textOverride ?? input).trim();
     if (!content || sending) return;
+    stopListening();
     stopSpeaking();
     setInput("");
     setBannerError(null);

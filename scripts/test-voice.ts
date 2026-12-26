@@ -390,8 +390,84 @@ async function main() {
       await ctx.close();
     }
 
+    // --- Case 5: Continuous listening survives a 3s mid-sentence pause and auto-stops after 5s silence ---
+    {
+      const u = await makeUser("pause");
+      const ctx = await browser.newContext();
+      const page = await ctx.newPage();
+      page.on("pageerror", (e) => errors.push(`pageerror: ${e.message}`));
+      await page.addInitScript(`
+        (() => {
+          window.__pauseMock = { continuous: false, interimResults: false, stopped: false };
+          class ContinuousMock {
+            constructor() {
+              this.lang = "";
+              this.continuous = false;
+              this.interimResults = false;
+              this.maxAlternatives = 1;
+              this.onresult = null;
+              this.onerror = null;
+              this.onend = null;
+            }
+            start() {
+              window.__pauseMock.continuous = this.continuous;
+              window.__pauseMock.interimResults = this.interimResults;
+              setTimeout(() => {
+                if (this.onresult) {
+                  this.onresult({
+                    results: [{ 0: { transcript: "So there are four people" }, isFinal: true }],
+                  });
+                }
+              }, 100);
+              setTimeout(() => {
+                if (!window.__pauseMock.stopped && this.onresult) {
+                  this.onresult({
+                    results: [
+                      { 0: { transcript: "So there are four people" }, isFinal: true },
+                      { 0: { transcript: "and two are veg" }, isFinal: true },
+                    ],
+                  });
+                }
+              }, 3100);
+            }
+            stop() {
+              window.__pauseMock.stopped = true;
+              if (this.onend) this.onend();
+            }
+          }
+          window.SpeechRecognition = ContinuousMock;
+          window.webkitSpeechRecognition = ContinuousMock;
+        })();
+      `);
+      await login(page, u.email, u.password);
+      await page.getByRole("button", { name: "Start voice input" }).click();
+      await page.waitForTimeout(3500);
+      const stillListening = await page
+        .getByRole("button", { name: "Stop voice input" })
+        .isVisible();
+      assert.equal(stillListening, true, "Expected mic to stay listening across 3s pause");
+      const midVal = await page.getByRole("textbox", { name: "Message Genie" }).inputValue();
+      assert.equal(midVal, "So there are four people and two are veg");
+      // Wait for the 5s silence auto-stop timer to fire
+      await page.getByRole("button", { name: "Start voice input" }).waitFor({ timeout: 7_000 });
+      await page
+        .getByText('Heard: "So there are four people and two are veg"')
+        .waitFor({ timeout: 3_000 });
+      const flags = await page.evaluate(
+        () =>
+          (window as unknown as {
+            __pauseMock: { continuous: boolean; interimResults: boolean; stopped: boolean };
+          }).__pauseMock
+      );
+      assert.equal(flags.continuous, true);
+      assert.equal(flags.interimResults, true);
+      assert.equal(flags.stopped, true);
+      console.log("PASS Case 5: continuous listening survived 3s pause and auto-stopped after 5s silence");
+      await ctx.close();
+    }
+
     assert.equal(errors.length, 0, `Unexpected page errors: ${errors.join("; ")}`);
-    console.log("VOICE_E2E_PASS: all 4 voice scenarios passed!");
+    console.log("VOICE_E2E_PASS: all 5 voice scenarios passed!");
   } finally {
     await browser.close();
     await db.delete(users).where(like(users.email, "voice-%@e2e.test"));
