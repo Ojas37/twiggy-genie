@@ -30,7 +30,7 @@ flowchart TD
 - **MCP Server (`src/lib/mcp-server.ts`, `src/app/mcp/route.ts`):** Official `@modelcontextprotocol/sdk` using `WebStandardStreamableHTTPServerTransport` in stateless mode (`sessionIdGenerator: undefined`, `enableJsonResponse: true`). Exposes the exact 8 required tools plus 3 optional extra tools.
 - **Genie Approval Gate (`src/lib/approval.ts`):** Unlocks `place_order` only when the user's next message explicitly approves the exact `confirmation_id` from `preview_order`—and requires a second explicit approval when the total exceeds ₹2,000.
 
-## Data Model (13 Tables)
+## Data Model (16 Tables)
 
 | Table | Purpose / Key Fields |
 |---|---|
@@ -39,11 +39,14 @@ flowchart TD
 | `api_tokens` | `id`, `user_id`, `label`, `token_hash` (unique SHA-256), `expires_at`, `revoked_at` |
 | `restaurants` | Dataset IDs (`R001`–`R120`), `city`, `cuisine`, `description` (never returned to LLMs), `lat`, `lng`, `rating`, `open_hours`, `is_open`, `price_band` |
 | `dishes` | Dataset IDs (`D0001`–`D3000`), `restaurant_id`, `name`, `veg_type`, `jain_friendly`, `spice_level` (0–5), `allergens`, `price`, `prep_minutes`, `rating` |
-| `carts` | `user_id` (unique), `restaurant_id`, `session_allergens`, `max_total`, `version` |
-| `cart_items` | `cart_id`, `dish_id`, `quantity` (unique per cart + dish) |
-| `confirmations` | Opaque random `id`, `user_id`, `cart_hash`, `total`, `address`, `expires_at`, `used_at` |
-| `orders` | `id`, `user_id`, `restaurant_id`, `total`, `address`, `eta_minutes`, `placed_at`, `cancelled_at`, `confirmation_id` (unique) |
-| `order_items` | `order_id`, `dish_id`, `name`, `price`, `quantity` |
+| `carts` | `user_id` (unique), `restaurant_id`, `group_order_id`, `session_allergens`, `max_total`, `version` |
+| `cart_items` | `cart_id`, `dish_id`, `owner_key`, `owner_name`, `owner_constraints`, `quantity` (unique per cart + dish + owner) |
+| `confirmations` | Opaque random `id`, `user_id`, `cart_hash` (includes `owner_key` + constraint hash), `total`, `address`, `expires_at`, `used_at` |
+| `orders` | `id`, `user_id`, `restaurant_id`, `total`, `address`, `eta_minutes`, `placed_at`, `cancelled_at`, `confirmation_id` (unique), `group_participant_count` |
+| `order_items` | `order_id`, `dish_id`, `name`, `price`, `quantity`, `owner_key`, `owner_name` |
+| `group_orders` | `id`, `host_user_id`, `restaurant_id`, `token_hash` (SHA-256), `version`, `expires_at`, `locked_at`, `revoked_at`, `checked_out_order_id`, `participant_count_snapshot` |
+| `group_participants` | `id`, `group_id`, `display_name`, `diet`, `allergens`, `session_token_hash` (SHA-256) |
+| `group_items` | `id`, `group_id`, `participant_id` (nullable for host), `owner_key`, `dish_id`, `quantity` (unique per group + owner + dish) |
 | `chats` | `id`, `user_id`, `title`, timestamps |
 | `messages` | `id`, `chat_id`, `user_id`, `role`, `content`, `tool_calls` (traces + `pending_preview`) |
 | `email_outbox` | `order_id` (unique), `to_email`, `state` (`pending`/`sent`/`failed`/`skipped`), `attempts`, `last_error` |
@@ -59,3 +62,5 @@ flowchart TD
 | Straight-line Haversine ETA | Zero paid maps API dependency | Less accurate than live road routing |
 | In-memory rate limiter | Zero external Redis cost | Per-instance on serverless deployments |
 | Lazy Postgres pooler (`prepare: false`) | Works smoothly with Supabase Transaction Pooler (port `6543`) and build-time static analysis | Requires `src/db/migrate.ts` instead of `drizzle-kit push` over port `6543` |
+| Group orders: 3 s `?since=<version>` `304` polling | Avoids holding up to 11 concurrent SSE serverless invocations open on Vercel Hobby | Slight 3 s UI lag vs instant push; order tracker still uses SSE |
+| Group invite token in URL fragment (`/g#<token>`) | Token is never sent in HTTP GET requests or server logs; page POSTs it in body with `Referrer-Policy: no-referrer` | Requires JS to read `window.location.hash` |
