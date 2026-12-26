@@ -405,8 +405,16 @@ export default function GenieApp() {
           setVoiceNote("No speech heard — try again or type instead.");
         } else if (code === "audio-capture") {
           setVoiceNote("No microphone found — please type instead.");
+        } else if (code === "network") {
+          setVoiceNote(
+            "Speech service blocked or unreachable (Brave blocks Web Speech). Try Google Chrome, Edge, or type instead."
+          );
+        } else if (code === "aborted") {
+          setVoiceNote(null);
         } else {
-          setVoiceNote("Could not capture audio. Check mic permission or type instead.");
+          setVoiceNote(
+            `Could not capture audio${code ? ` (${code})` : ""}. Try Chrome or Edge, or type instead.`
+          );
         }
         setListening(false);
       };

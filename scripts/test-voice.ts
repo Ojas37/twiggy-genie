@@ -111,6 +111,8 @@ async function installVoiceMocks(page: Page) {
               if (this.onerror) this.onerror({ error: "not-allowed" });
             } else if (window.__voiceMock.mode === "no-speech") {
               if (this.onerror) this.onerror({ error: "no-speech" });
+            } else if (window.__voiceMock.mode === "network") {
+              if (this.onerror) this.onerror({ error: "network" });
             } else if (window.__voiceMock.mode === "empty") {
               if (this.onresult) this.onresult({ results: [[{ transcript: "   " }]] });
             } else {
@@ -179,6 +181,12 @@ async function main() {
       });
       await page.getByRole("button", { name: "Start voice input" }).click();
       await page.getByText("No speech heard").waitFor({ timeout: 5_000 });
+
+      await page.evaluate(() => {
+        (window as unknown as { __voiceMock: { mode: string } }).__voiceMock.mode = "network";
+      });
+      await page.getByRole("button", { name: "Start voice input" }).click();
+      await page.getByText("Brave blocks Web Speech").waitFor({ timeout: 5_000 });
 
       await page.evaluate(() => {
         (window as unknown as { __voiceMock: { mode: string } }).__voiceMock.mode = "empty";
