@@ -1722,6 +1722,14 @@ export default function GenieApp() {
                   }}
                   className="flex items-center gap-2"
                 >
+                  <input
+                    value={input}
+                    onChange={(e) => setInput(e.target.value)}
+                    disabled={sending}
+                    aria-label="Message Genie"
+                    placeholder='Try: "spicy veg under ₹300, no peanuts" or "yes"'
+                    className="tg-input flex-1"
+                  />
                   <button
                     type="button"
                     onClick={handleToggleMic}
@@ -1750,14 +1758,6 @@ export default function GenieApp() {
                       <path d="M12 19v3" />
                     </svg>
                   </button>
-                  <input
-                    value={input}
-                    onChange={(e) => setInput(e.target.value)}
-                    disabled={sending}
-                    aria-label="Message Genie"
-                    placeholder='Try: "spicy veg under ₹300, no peanuts" or "yes"'
-                    className="tg-input flex-1"
-                  />
                   <button
                     type="submit"
                     disabled={sending || !input.trim()}
