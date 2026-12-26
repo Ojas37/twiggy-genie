@@ -1,9 +1,16 @@
 import { eq } from "drizzle-orm";
 import { NextResponse, type NextRequest } from "next/server";
 import { db } from "@/db";
-import { profiles } from "@/db/schema";
+import { dishes, profiles, restaurants } from "@/db/schema";
 import { getSessionUser } from "@/lib/auth";
 import { searchRestaurants } from "@/lib/commerce";
+import { calculateEtaMinutes } from "@/lib/commerce-math";
+import { formatWeatherReason, getWeather, getWeatherMode } from "@/lib/weather";
+import {
+  selectSafeWeatherSuggestions,
+  type SuggestionPick,
+  type WeatherDishCandidate,
+} from "@/lib/weather-suggestions";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -66,20 +73,100 @@ export async function GET(req: NextRequest) {
 
   const slotInfo = getIstTimeSlot();
   const [profile] = await db
-    .select({ budget: profiles.budget, city: profiles.city })
+    .select({
+      budget: profiles.budget,
+      city: profiles.city,
+      lat: profiles.lat,
+      lng: profiles.lng,
+      diet: profiles.diet,
+      allergens: profiles.allergens,
+    })
     .from(profiles)
     .where(eq(profiles.userId, user.userId))
     .limit(1);
 
+  const city = profile?.city ?? "Bengaluru";
   const budget = profile?.budget ?? 500;
-  const picks: Array<{
-    dish_id: string;
-    name: string;
-    restaurant: string;
-    price: number;
-    eta_minutes: number;
-    prompt: string;
-  }> = [];
+  const diet = profile?.diet ?? "veg";
+  const allergens = profile?.allergens ?? [];
+  const enforceHours = process.env.ENFORCE_HOURS === "true";
+
+  // Fetch weather using ONLY the city centroid lat/lng (never user address/email/profile).
+  const weather = await getWeather(city);
+  const mode = getWeatherMode(weather);
+  const weatherReason = formatWeatherReason(city, weather);
+
+  if (mode !== "time_only" && weather && weatherReason && profile) {
+    // Never select restaurants.description here.
+    const rows = await db
+      .select({
+        dishId: dishes.id,
+        dishName: dishes.name,
+        vegType: dishes.vegType,
+        jainFriendly: dishes.jainFriendly,
+        allergens: dishes.allergens,
+        price: dishes.price,
+        prepMinutes: dishes.prepMinutes,
+        dishRating: dishes.rating,
+        restaurantId: restaurants.id,
+        restaurantName: restaurants.name,
+        cuisine: restaurants.cuisine,
+        lat: restaurants.lat,
+        lng: restaurants.lng,
+        isOpen: restaurants.isOpen,
+        openHours: restaurants.openHours,
+      })
+      .from(dishes)
+      .innerJoin(restaurants, eq(dishes.restaurantId, restaurants.id))
+      .where(eq(restaurants.city, city));
+
+    const candidates: WeatherDishCandidate[] = rows.map((r) => ({
+      dish_id: r.dishId,
+      name: r.dishName,
+      restaurant_id: r.restaurantId,
+      restaurant_name: r.restaurantName,
+      cuisine: r.cuisine,
+      veg_type: r.vegType,
+      jain_friendly: r.jainFriendly,
+      allergens: Array.isArray(r.allergens) ? r.allergens : [],
+      price: r.price,
+      eta_minutes: calculateEtaMinutes(
+        [r.prepMinutes],
+        { lat: r.lat, lng: r.lng },
+        { lat: profile.lat, lng: profile.lng }
+      ),
+      rating: r.dishRating,
+      is_open: r.isOpen,
+      open_hours: r.openHours,
+    }));
+
+    const weatherPicks = selectSafeWeatherSuggestions({
+      candidates,
+      mode,
+      policy: { diet, profileAllergens: allergens },
+      budget,
+      enforceHours,
+      limit: 3,
+    });
+
+    if (weatherPicks.length > 0) {
+      return NextResponse.json({
+        slot: slotInfo.slot,
+        greeting: slotInfo.greeting,
+        label:
+          mode === "warm_comfort"
+            ? "Warm comfort picks"
+            : "Cool & light picks",
+        city,
+        weather_used: true,
+        reason: weatherReason,
+        weather,
+        suggestions: weatherPicks,
+      });
+    }
+  }
+
+  const picks: SuggestionPick[] = [];
   const seenDishIds = new Set<string>();
 
   for (const cuisine of slotInfo.preferredCuisines) {
@@ -125,7 +212,10 @@ export async function GET(req: NextRequest) {
     slot: slotInfo.slot,
     greeting: slotInfo.greeting,
     label: slotInfo.label,
-    city: profile?.city ?? "Bengaluru",
+    city,
+    weather_used: false,
+    reason: null,
+    weather,
     suggestions: picks,
   });
 }
