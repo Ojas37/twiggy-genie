@@ -75,72 +75,62 @@ async function waitForReplyDone(page: Page, prevCount: number, timeoutMs = 95_00
 }
 
 async function installVoiceMocks(page: Page) {
-  await page.addInitScript(() => {
-    const win = window as unknown as {
-      __voiceMock: {
-        mode: "result" | "not-allowed" | "no-speech" | "empty";
-        transcript: string;
-        langs: string[];
-        cancelCount: number;
-        spokenTexts: string[];
+  await page.addInitScript(`
+    (() => {
+      window.__voiceMock = {
+        mode: "result",
+        transcript: "",
+        langs: [],
+        cancelCount: 0,
+        spokenTexts: [],
       };
-      SpeechRecognition: unknown;
-      webkitSpeechRecognition: unknown;
-      speechSynthesis: {
-        cancel: () => void;
-        speak: (u: { text: string; lang: string }) => void;
-      };
-    };
-
-    win.__voiceMock = {
-      mode: "result",
-      transcript: "",
-      langs: [],
-      cancelCount: 0,
-      spokenTexts: [],
-    };
-
-    win.speechSynthesis = {
-      cancel: () => {
-        win.__voiceMock.cancelCount += 1;
-      },
-      speak: (u) => {
-        win.__voiceMock.spokenTexts.push(u.text);
-      },
-    };
-
-    class MockSpeechRecognition {
-      lang = "";
-      interimResults = false;
-      maxAlternatives = 1;
-      onresult: ((ev: { results: Array<Array<{ transcript: string }>> }) => void) | null = null;
-      onerror: ((ev?: { error?: string }) => void) | null = null;
-      onend: (() => void) | null = null;
-      start() {
-        win.__voiceMock.langs.push(this.lang);
-        setTimeout(() => {
-          if (win.__voiceMock.mode === "not-allowed") {
-            this.onerror?.({ error: "not-allowed" });
-          } else if (win.__voiceMock.mode === "no-speech") {
-            this.onerror?.({ error: "no-speech" });
-          } else if (win.__voiceMock.mode === "empty") {
-            this.onresult?.({ results: [[{ transcript: "   " }]] });
-          } else {
-            this.onresult?.({
-              results: [[{ transcript: win.__voiceMock.transcript }]],
-            });
-          }
-          this.onend?.();
-        }, 50);
+      Object.defineProperty(window, "speechSynthesis", {
+        configurable: true,
+        value: {
+          cancel: () => {
+            window.__voiceMock.cancelCount += 1;
+          },
+          speak: (u) => {
+            window.__voiceMock.spokenTexts.push(u.text);
+          },
+        },
+      });
+      class MockSpeechRecognition {
+        constructor() {
+          this.lang = "";
+          this.interimResults = false;
+          this.maxAlternatives = 1;
+          this.onresult = null;
+          this.onerror = null;
+          this.onend = null;
+        }
+        start() {
+          window.__voiceMock.langs.push(this.lang);
+          setTimeout(() => {
+            if (window.__voiceMock.mode === "not-allowed") {
+              if (this.onerror) this.onerror({ error: "not-allowed" });
+            } else if (window.__voiceMock.mode === "no-speech") {
+              if (this.onerror) this.onerror({ error: "no-speech" });
+            } else if (window.__voiceMock.mode === "empty") {
+              if (this.onresult) this.onresult({ results: [[{ transcript: "   " }]] });
+            } else {
+              if (this.onresult) {
+                this.onresult({
+                  results: [[{ transcript: window.__voiceMock.transcript }]],
+                });
+              }
+            }
+            if (this.onend) this.onend();
+          }, 50);
+        }
+        stop() {
+          if (this.onend) this.onend();
+        }
       }
-      stop() {
-        this.onend?.();
-      }
-    }
-
-    win.SpeechRecognition = MockSpeechRecognition;
-    win.webkitSpeechRecognition = MockSpeechRecognition;
-  });
+      window.SpeechRecognition = MockSpeechRecognition;
+      window.webkitSpeechRecognition = MockSpeechRecognition;
+    })();
+  `);
 }
 
 async function main() {
@@ -309,11 +299,14 @@ async function main() {
         assert.ok(!spoken.includes("₹"), `Spoken text leaked raw ₹: ${spoken}`);
       }
 
-      // Turn 2: add & preview D2721 (typed) so a real preview exists
-      const prev2 = await page.locator("div.whitespace-pre-wrap").count();
-      await input.fill("Add 1 of D2721 (Pani Puri Special, ₹92) and show preview_order.");
-      await page.getByRole("button", { name: "Send" }).click();
-      await waitForReplyDone(page, prev2);
+      // Only add & preview if Turn 1 did not already show a pending preview
+      const turn1Reply = (await page.locator("div.whitespace-pre-wrap").last().textContent()) ?? "";
+      if (!/shall i place|reply ["']?yes/i.test(turn1Reply)) {
+        const prev2 = await page.locator("div.whitespace-pre-wrap").count();
+        await input.fill("Add 1 of D2721 (Pani Puri Special, ₹92) and show preview_order.");
+        await page.getByRole("button", { name: "Send" }).click();
+        await waitForReplyDone(page, prev2);
+      }
 
       // Verify 0 orders before spoken "yes"
       const preYesOrders = await db.select().from(orders).where(eq(orders.userId, u.userId));
@@ -340,11 +333,18 @@ async function main() {
       const stillZero = await db.select().from(orders).where(eq(orders.userId, u.userId));
       assert.equal(stillZero.length, 0, "Spoken yes must NOT auto-send before tapping Send");
 
+      await page.waitForTimeout(8_000);
       const prev3 = await page.locator("div.whitespace-pre-wrap").count();
       await page.getByRole("button", { name: "Send" }).click();
       await waitForReplyDone(page, prev3);
 
       const finalOrders = await db.select().from(orders).where(eq(orders.userId, u.userId));
+      if (finalOrders.length !== 1) {
+        const lastAssistant = await page
+          .locator("div.whitespace-pre-wrap")
+          .allTextContents();
+        console.log("DIAG Case 4 bubbles:", lastAssistant);
+      }
       assert.equal(finalOrders.length, 1, `Expected exactly 1 order, got ${finalOrders.length}`);
 
       // Verify stop speaking on visibilitychange (tab hidden)
