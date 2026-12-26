@@ -246,7 +246,12 @@ export async function POST(req: NextRequest) {
   const cartSummary =
     liveCart && liveCart.items.length > 0
       ? `${liveCart.restaurant?.name ?? "Restaurant"} (${liveCart.restaurant?.id ?? ""}): ${liveCart.items
-          .map((i) => `${i.quantity}× ${i.name} (${i.dish_id}, ₹${i.price} each, spice=${i.spice_level})`)
+          .map(
+            (i) =>
+              `${i.quantity}× ${i.name} (${i.dish_id}, ₹${i.price} each, spice=${i.spice_level}${
+                i.is_host === false ? `, ${i.owner_label ?? "Friend"} [read-only]` : ""
+              })`
+          )
           .join(", ")} | total=₹${liveCart.total}${
           liveCart.limits.max_total !== null
             ? ` | hard_cap=₹${liveCart.limits.max_total}`

@@ -9,6 +9,7 @@ export type CommerceErrorCode =
   | "CANNOT_CANCEL"
   | "NOT_FOUND"
   | "DIFFERENT_RESTAURANT"
+  | "CART_NOT_EMPTY"
   | "EMPTY_CART"
   | "BAD_REQUEST";
 
@@ -139,15 +140,38 @@ export function generateConfirmationId(): string {
   return randomBytes(24).toString("base64url");
 }
 
+export function hashOwnerConstraints(
+  constraints: { diet: string; allergens: readonly string[] } | null | undefined
+): string | null {
+  if (!constraints) return null;
+  const canonical = JSON.stringify({
+    diet: constraints.diet,
+    allergens: [...constraints.allergens].map((a) => a.trim().toLowerCase()).sort(),
+  });
+  return createHash("sha256").update(canonical).digest("hex");
+}
+
 export function computeCartHash(input: {
   restaurantId: string;
-  items: readonly { dish_id: string; quantity: number }[];
+  items: readonly {
+    dish_id: string;
+    quantity: number;
+    owner_key?: string;
+    owner_constraints_hash?: string | null;
+  }[];
   total: number;
   address: string;
 }): string {
   const sortedItems = [...input.items]
-    .sort((a, b) => a.dish_id.localeCompare(b.dish_id))
-    .map((item) => `${item.dish_id}:${item.quantity}`);
+    .sort((a, b) => {
+      const byDish = a.dish_id.localeCompare(b.dish_id);
+      if (byDish !== 0) return byDish;
+      return (a.owner_key ?? "host").localeCompare(b.owner_key ?? "host");
+    })
+    .map(
+      (item) =>
+        `${item.dish_id}:${item.owner_key ?? "host"}:${item.owner_constraints_hash ?? "host"}:${item.quantity}`
+    );
   const payload = JSON.stringify({
     restaurantId: input.restaurantId,
     items: sortedItems,

@@ -6,10 +6,12 @@ import {
   confirmations,
   dishes,
   emailOutbox,
+  groupOrders,
   orderItems,
   orders,
   profiles,
   restaurants,
+  type OwnerConstraints,
 } from "@/db/schema";
 import {
   calculateEtaMinutes,
@@ -20,6 +22,7 @@ import {
   computeOrderLifecycle,
   CONFIRMATION_TTL_MS,
   generateConfirmationId,
+  hashOwnerConstraints,
   isConfirmationExpired,
 } from "./commerce-math";
 import { getEnforceHours, getSimSpeed } from "./env";
@@ -152,6 +155,9 @@ async function loadCartDetails(tx: DbOrTx, userId: string) {
     .select({
       cartItemId: cartItems.id,
       quantity: cartItems.quantity,
+      ownerKey: cartItems.ownerKey,
+      ownerName: cartItems.ownerName,
+      ownerConstraints: cartItems.ownerConstraints,
       dishId: dishes.id,
       dishName: dishes.name,
       vegType: dishes.vegType,
@@ -166,7 +172,7 @@ async function loadCartDetails(tx: DbOrTx, userId: string) {
     .from(cartItems)
     .innerJoin(dishes, eq(cartItems.dishId, dishes.id))
     .where(eq(cartItems.cartId, cart.id))
-    .orderBy(dishes.id);
+    .orderBy(dishes.id, cartItems.ownerKey);
 
   let restaurant: SafeRestaurantForModel | null = null;
   const activeRestaurantId =
@@ -197,11 +203,21 @@ async function loadCartDetails(tx: DbOrTx, userId: string) {
   return { profile, cart, rows, restaurant };
 }
 
+function buildFriendLabelMap(rows: readonly { ownerKey: string }[]): Map<string, string> {
+  const friendKeys = [...new Set(rows.map((r) => r.ownerKey).filter((k) => k !== "host"))].sort();
+  const labels = new Map<string, string>();
+  friendKeys.forEach((k, idx) => labels.set(k, `Friend ${idx + 1}`));
+  return labels;
+}
+
 function buildCartSnapshot(
   details: Awaited<ReturnType<typeof loadCartDetails>>,
-  enforceHours: boolean
+  enforceHours: boolean,
+  options?: { includeOwnerNames?: boolean }
 ) {
   const { profile, cart, rows, restaurant } = details;
+  const includeOwnerNames = options?.includeOwnerNames === true;
+  const friendLabels = buildFriendLabelMap(rows);
   const blockedAllergens = mergeAllergens(
     profile.allergens,
     cart.sessionAllergens
@@ -222,11 +238,23 @@ function buildCartSnapshot(
   const itemSafetyViolations: Array<{
     dish_id: string;
     name: string;
+    owner_label?: string;
     reasons: GuardrailViolation[];
   }> = [];
 
   if (restaurant) {
     for (const item of rows) {
+      const isHost = item.ownerKey === "host" || !item.ownerConstraints;
+      const linePolicy = isHost
+        ? {
+            diet: profile.diet as Diet,
+            profileAllergens: profile.allergens,
+            sessionAllergens: cart.sessionAllergens,
+          }
+        : {
+            diet: item.ownerConstraints!.diet as Diet,
+            profileAllergens: item.ownerConstraints!.allergens,
+          };
       const safety = evaluateDishSafety(
         {
           veg_type: item.vegType,
@@ -234,17 +262,14 @@ function buildCartSnapshot(
           allergens: item.allergens,
         },
         restaurant,
-        {
-          diet: profile.diet as Diet,
-          profileAllergens: profile.allergens,
-          sessionAllergens: cart.sessionAllergens,
-        },
+        linePolicy,
         { enforceHours }
       );
       if (!safety.allowed) {
         itemSafetyViolations.push({
           dish_id: item.dishId,
           name: item.dishName,
+          owner_label: isHost ? "Host" : (friendLabels.get(item.ownerKey) ?? "Friend"),
           reasons: safety.reasons,
         });
       }
@@ -267,20 +292,30 @@ function buildCartSnapshot(
     );
   }
 
+  const hasFriendItems = friendLabels.size > 0;
+
   return {
     restaurant,
-    items: rows.map((r) => ({
-      dish_id: r.dishId,
-      name: r.dishName,
-      quantity: r.quantity,
-      price: r.price,
-      line_total: r.price * r.quantity,
-      veg_type: r.vegType,
-      jain_friendly: r.jainFriendly,
-      spice_level: r.spiceLevel,
-      allergens: r.allergens,
-      prep_minutes: r.prepMinutes,
-    })),
+    items: rows.map((r) => {
+      const isHost = r.ownerKey === "host";
+      const label = isHost ? "Host" : (friendLabels.get(r.ownerKey) ?? "Friend");
+      return {
+        dish_id: r.dishId,
+        name: r.dishName,
+        quantity: r.quantity,
+        price: r.price,
+        line_total: r.price * r.quantity,
+        veg_type: r.vegType,
+        jain_friendly: r.jainFriendly,
+        spice_level: r.spiceLevel,
+        allergens: r.allergens,
+        prep_minutes: r.prepMinutes,
+        owner_key: r.ownerKey,
+        owner_label: label,
+        is_host: isHost,
+        ...(includeOwnerNames && !isHost && r.ownerName ? { owner_name: r.ownerName } : {}),
+      };
+    }),
     total,
     eta_minutes: etaMinutes,
     limits: {
@@ -292,6 +327,8 @@ function buildCartSnapshot(
     warnings,
     violations: itemSafetyViolations,
     version: cart.version,
+    has_friend_items: hasFriendItems,
+    group_order_id: cart.groupOrderId ?? null,
   };
 }
 
@@ -541,9 +578,12 @@ export async function getMenu(
   };
 }
 
-export async function viewCart(user: AuthenticatedUser) {
+export async function viewCart(
+  user: AuthenticatedUser,
+  options?: { includeOwnerNames?: boolean }
+) {
   const details = await loadCartDetails(db, user.userId);
-  return buildCartSnapshot(details, getEnforceHours());
+  return buildCartSnapshot(details, getEnforceHours(), options);
 }
 
 export async function addToCart(
@@ -625,6 +665,7 @@ export async function addToCart(
       .select({
         id: cartItems.id,
         dishId: cartItems.dishId,
+        ownerKey: cartItems.ownerKey,
         quantity: cartItems.quantity,
         price: dishes.price,
         restaurantId: dishes.restaurantId,
@@ -647,12 +688,15 @@ export async function addToCart(
 
     const effectiveMaxTotal = input.max_total ?? cart.maxTotal;
     const baseItems = switchingRestaurant ? [] : existingItems;
-    const existingForDish = baseItems.find((i) => i.dishId === dish.id);
+    // add_to_cart operates strictly on the host's own line (owner_key = 'host').
+    const existingForHostDish = baseItems.find(
+      (i) => i.dishId === dish.id && i.ownerKey === "host"
+    );
     const projectedTotal =
       baseItems
-        .filter((i) => i.dishId !== dish.id)
+        .filter((i) => !(i.dishId === dish.id && i.ownerKey === "host"))
         .reduce((sum, i) => sum + i.price * i.quantity, 0) +
-      dish.price * ((existingForDish?.quantity ?? 0) + input.quantity);
+      dish.price * ((existingForHostDish?.quantity ?? 0) + input.quantity);
 
     const budgetCheck = checkBudget(projectedTotal, effectiveMaxTotal);
     if (!budgetCheck.ok) {
@@ -663,23 +707,33 @@ export async function addToCart(
       await tx.delete(cartItems).where(eq(cartItems.cartId, cart.id));
     }
 
-    if (existingForDish && !switchingRestaurant) {
+    if (existingForHostDish && !switchingRestaurant) {
       await tx
         .update(cartItems)
-        .set({ quantity: existingForDish.quantity + input.quantity })
-        .where(eq(cartItems.id, existingForDish.id));
+        .set({ quantity: existingForHostDish.quantity + input.quantity })
+        .where(eq(cartItems.id, existingForHostDish.id));
     } else {
-      await tx.insert(cartItems).values({
-        cartId: cart.id,
-        dishId: dish.id,
-        quantity: input.quantity,
-      });
+      await tx
+        .insert(cartItems)
+        .values({
+          cartId: cart.id,
+          dishId: dish.id,
+          quantity: input.quantity,
+          ownerKey: "host",
+          ownerName: null,
+          ownerConstraints: null,
+        })
+        .onConflictDoUpdate({
+          target: [cartItems.cartId, cartItems.dishId, cartItems.ownerKey],
+          set: { quantity: input.quantity },
+        });
     }
 
     await tx
       .update(carts)
       .set({
         restaurantId: dish.restaurantId,
+        ...(switchingRestaurant ? { groupOrderId: null } : {}),
         sessionAllergens: nextSessionAllergens,
         maxTotal: effectiveMaxTotal ?? null,
         version: cart.version + 1,
@@ -718,6 +772,7 @@ export async function updateCartItem(
       .select({
         id: cartItems.id,
         dishId: cartItems.dishId,
+        ownerKey: cartItems.ownerKey,
         quantity: cartItems.quantity,
         price: dishes.price,
         restaurantId: dishes.restaurantId,
@@ -726,11 +781,14 @@ export async function updateCartItem(
       .innerJoin(dishes, eq(cartItems.dishId, dishes.id))
       .where(eq(cartItems.cartId, cart.id));
 
-    const target = existingItems.find((i) => i.dishId === input.dish_id);
+    // update_cart_item operates strictly on the host's own lines (owner_key = 'host').
+    const target = existingItems.find(
+      (i) => i.dishId === input.dish_id && i.ownerKey === "host"
+    );
     if (!target) {
       throw new CommerceError(
         "NOT_FOUND",
-        `Dish ${input.dish_id} is not in your cart.`,
+        `Dish ${input.dish_id} is not in your own cart items.`,
         404
       );
     }
@@ -828,12 +886,18 @@ export async function updateCartItem(
 
     const projectedTotal =
       existingItems
-        .filter((i) => i.id !== target.id && i.dishId !== nextDish.id)
+        .filter(
+          (i) =>
+            i.id !== target.id &&
+            !(i.dishId === nextDish.id && i.ownerKey === "host")
+        )
         .reduce((sum, i) => sum + i.price * i.quantity, 0) +
       nextDish.price *
         (nextDish.id !== target.dishId
           ? nextQuantity +
-            (existingItems.find((i) => i.dishId === nextDish.id)?.quantity ?? 0)
+            (existingItems.find(
+              (i) => i.dishId === nextDish.id && i.ownerKey === "host"
+            )?.quantity ?? 0)
           : nextQuantity);
 
     const budgetCheck = checkBudget(projectedTotal, effectiveMaxTotal);
@@ -842,7 +906,9 @@ export async function updateCartItem(
     }
 
     if (nextDish.id !== target.dishId) {
-      const existingNext = existingItems.find((i) => i.dishId === nextDish.id);
+      const existingNext = existingItems.find(
+        (i) => i.dishId === nextDish.id && i.ownerKey === "host"
+      );
       await tx.delete(cartItems).where(eq(cartItems.id, target.id));
       if (existingNext) {
         await tx
@@ -854,6 +920,9 @@ export async function updateCartItem(
           cartId: cart.id,
           dishId: nextDish.id,
           quantity: nextQuantity,
+          ownerKey: "host",
+          ownerName: null,
+          ownerConstraints: null,
         });
       }
     } else {
@@ -904,9 +973,11 @@ export async function previewOrder(user: AuthenticatedUser) {
 
     const cartHash = computeCartHash({
       restaurantId: snapshot.restaurant.id,
-      items: snapshot.items.map((i) => ({
-        dish_id: i.dish_id,
-        quantity: i.quantity,
+      items: details.rows.map((r) => ({
+        dish_id: r.dishId,
+        quantity: r.quantity,
+        owner_key: r.ownerKey,
+        owner_constraints_hash: hashOwnerConstraints(r.ownerConstraints),
       })),
       total: snapshot.total,
       address: details.profile.address,
@@ -1018,10 +1089,14 @@ export async function placeOrder(
         profileBudget: profiles.budget,
         cartId: carts.id,
         cartRestaurantId: carts.restaurantId,
+        cartGroupOrderId: carts.groupOrderId,
         cartSessionAllergens: carts.sessionAllergens,
         cartMaxTotal: carts.maxTotal,
         cartVersion: carts.version,
         itemQuantity: cartItems.quantity,
+        itemOwnerKey: cartItems.ownerKey,
+        itemOwnerName: cartItems.ownerName,
+        itemOwnerConstraints: cartItems.ownerConstraints,
         dishId: dishes.id,
         dishName: dishes.name,
         dishVegType: dishes.vegType,
@@ -1126,14 +1201,18 @@ export async function placeOrder(
           id: head.cartId,
           userId: user.userId,
           restaurantId: head.cartRestaurantId,
+          groupOrderId: head.cartGroupOrderId ?? null,
           sessionAllergens: head.cartSessionAllergens ?? [],
           maxTotal: head.cartMaxTotal,
           version: head.cartVersion ?? 1,
           updatedAt: now,
         },
         rows: itemRows.map((r) => ({
-          cartItemId: r.dishId!,
+          cartItemId: `${r.dishId!}:${r.itemOwnerKey ?? "host"}`,
           quantity: r.itemQuantity!,
+          ownerKey: r.itemOwnerKey ?? "host",
+          ownerName: r.itemOwnerName ?? null,
+          ownerConstraints: (r.itemOwnerConstraints ?? null) as OwnerConstraints | null,
           dishId: r.dishId!,
           dishName: r.dishName!,
           vegType: r.dishVegType!,
@@ -1152,9 +1231,13 @@ export async function placeOrder(
 
     const currentHash = computeCartHash({
       restaurantId: restaurant.id,
-      items: snapshot.items.map((i) => ({
-        dish_id: i.dish_id,
-        quantity: i.quantity,
+      items: itemRows.map((r) => ({
+        dish_id: r.dishId!,
+        quantity: r.itemQuantity!,
+        owner_key: r.itemOwnerKey ?? "host",
+        owner_constraints_hash: hashOwnerConstraints(
+          (r.itemOwnerConstraints ?? null) as OwnerConstraints | null
+        ),
       })),
       total: snapshot.total,
       address: head.profileAddress,
@@ -1209,6 +1292,12 @@ export async function placeOrder(
       );
     }
 
+    const ownerKeys = new Set(itemRows.map((r) => r.itemOwnerKey ?? "host"));
+    const isGroupOrder =
+      Boolean(head.cartGroupOrderId) ||
+      [...ownerKeys].some((k) => k !== "host");
+    const groupParticipantCount = isGroupOrder ? ownerKeys.size : null;
+
     const [createdOrder] = await tx
       .insert(orders)
       .values({
@@ -1219,6 +1308,7 @@ export async function placeOrder(
         etaMinutes: snapshot.eta_minutes,
         placedAt: now,
         confirmationId,
+        groupParticipantCount,
       })
       .returning();
 
@@ -1228,15 +1318,17 @@ export async function placeOrder(
       !user.email!.toLowerCase().endsWith(".test");
     const emailState = shouldSendEmail ? "pending" : "skipped";
 
-    // Pipeline the 4 independent writes together instead of awaiting sequentially.
+    // Pipeline the independent writes together instead of awaiting sequentially.
     await Promise.all([
       tx.insert(orderItems).values(
-        snapshot.items.map((item) => ({
+        itemRows.map((item) => ({
           orderId: createdOrder.id,
-          dishId: item.dish_id,
-          name: item.name,
-          price: item.price,
-          quantity: item.quantity,
+          dishId: item.dishId!,
+          name: item.dishName!,
+          price: item.dishPrice!,
+          quantity: item.itemQuantity!,
+          ownerKey: item.itemOwnerKey ?? "host",
+          ownerName: item.itemOwnerKey === "host" ? null : (item.itemOwnerName ?? null),
         }))
       ),
       tx.insert(emailOutbox).values({
@@ -1250,12 +1342,24 @@ export async function placeOrder(
         .update(carts)
         .set({
           restaurantId: null,
+          groupOrderId: null,
           sessionAllergens: [],
           maxTotal: null,
           version: (head.cartVersion ?? 1) + 1,
           updatedAt: now,
         })
         .where(eq(carts.id, head.cartId)),
+      ...(head.cartGroupOrderId
+        ? [
+            tx
+              .update(groupOrders)
+              .set({
+                checkedOutOrderId: createdOrder.id,
+                participantCountSnapshot: groupParticipantCount,
+              })
+              .where(eq(groupOrders.id, head.cartGroupOrderId)),
+          ]
+        : []),
     ]);
 
     return {
@@ -1418,10 +1522,11 @@ export async function getOrderHistory(
   const orderIds = orderRows.map((o) => o.id);
   const restIds = [...new Set(orderRows.map((o) => o.restaurantId))];
 
+  // Exclude non-host group order lines from memory ("your usual"), reorder, and still_safe checks.
   const itemRows = await db
     .select()
     .from(orderItems)
-    .where(inArray(orderItems.orderId, orderIds));
+    .where(and(inArray(orderItems.orderId, orderIds), eq(orderItems.ownerKey, "host")));
 
   const dishIds = [...new Set(itemRows.map((i) => i.dishId))];
   const dishRows =

@@ -44,6 +44,9 @@ const cartItemSchema = z.object({
   spice_level: z.number(),
   allergens: z.array(z.string()),
   prep_minutes: z.number(),
+  owner_key: z.string().optional(),
+  owner_label: z.string().optional(),
+  is_host: z.boolean().optional(),
 });
 
 const cartSnapshotOutput = {
@@ -62,10 +65,13 @@ const cartSnapshotOutput = {
     z.object({
       dish_id: z.string(),
       name: z.string(),
+      owner_label: z.string().optional(),
       reasons: z.array(z.object({ code: z.string(), reason: z.string() })),
     })
   ),
   version: z.number(),
+  has_friend_items: z.boolean().optional(),
+  group_order_id: z.string().nullable().optional(),
 };
 
 function okResult(data: Record<string, unknown>) {
