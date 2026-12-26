@@ -2,7 +2,8 @@ import "dotenv/config";
 import { readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { createGroq } from "@ai-sdk/groq";
-import { generateText, stepCountIs, tool, type ModelMessage } from "ai";
+import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
+import { generateText, stepCountIs, tool, type LanguageModel, type ModelMessage } from "ai";
 import { eq, inArray } from "drizzle-orm";
 import { z } from "zod";
 import { closeDb, db } from "../src/db";
@@ -63,8 +64,22 @@ interface IntentEvalResult {
 }
 
 const limitArg = process.argv.find((a) => a.startsWith("--limit="));
+const onlyArg = process.argv.find((a) => a.startsWith("--only="));
+const paceArg = process.argv.find((a) => a.startsWith("--pace-ms="));
+const outArg = process.argv.find((a) => a.startsWith("--out="));
 const modelArg = process.argv.find((a) => a.startsWith("--model="));
 const limit = limitArg ? Number(limitArg.split("=")[1]) : 40;
+const onlyIds = onlyArg
+  ? new Set(
+      onlyArg
+        .split("=")[1]
+        .split(",")
+        .map((s) => Number(s.trim()))
+        .filter((n) => Number.isFinite(n))
+    )
+  : null;
+const paceMs = paceArg ? Number(paceArg.split("=")[1]) : 1500;
+const outFile = outArg ? outArg.split("=")[1] : "eval-results.json";
 const primaryModel = modelArg
   ? modelArg.split("=")[1]
   : process.env.LLM_MODEL || "openai/gpt-oss-120b";
@@ -74,6 +89,48 @@ const apiKey = process.env.LLM_API_KEY;
 // Conservative paid-equivalent estimate ($/1M tokens) for reporting alongside $0.00 free tier.
 const PAID_INPUT_PER_M = 0.15;
 const PAID_OUTPUT_PER_M = 0.6;
+
+interface EvalModelCandidate {
+  id: string;
+  model: LanguageModel;
+}
+
+function buildEvalModels(): EvalModelCandidate[] {
+  const candidates: EvalModelCandidate[] = [];
+  const groq =
+    apiKey && !apiKey.includes("replace_with") ? createGroq({ apiKey }) : null;
+  if (groq) {
+    for (const id of [...new Set([primaryModel, "openai/gpt-oss-20b"])]) {
+      candidates.push({ id, model: groq(id) });
+    }
+  }
+  const geminiKey = process.env.GEMINI_API_KEY;
+  if (geminiKey && !geminiKey.includes("replace_with")) {
+    const gemini = createOpenAICompatible({
+      name: "gemini",
+      baseURL: "https://generativelanguage.googleapis.com/v1beta/openai/",
+      apiKey: geminiKey,
+    });
+    const gId = process.env.GEMINI_MODEL || "gemini-3.5-flash-lite";
+    candidates.push({ id: gId, model: gemini(gId) });
+  }
+  if (groq && fallbackModel && fallbackModel !== primaryModel && fallbackModel !== "openai/gpt-oss-20b") {
+    candidates.push({ id: fallbackModel, model: groq(fallbackModel) });
+  }
+  const orKey = process.env.OPENROUTER_API_KEY;
+  if (orKey && !orKey.includes("replace_with")) {
+    const or = createOpenAICompatible({
+      name: "openrouter",
+      baseURL: "https://openrouter.ai/api/v1",
+      apiKey: orKey,
+    });
+    const orId = process.env.OPENROUTER_MODEL || "nvidia/nemotron-3.5-super-vl:free";
+    candidates.push({ id: orId, model: or(orId) });
+  }
+  return candidates;
+}
+
+const RATE_LIMIT_ERR_RE = /429|rate.?limit|tokens per minute|quota|rpd|tpm|itpm|resource_exhausted/i;
 
 function stripNulls<T extends Record<string, unknown>>(obj: T): Record<string, unknown> {
   return Object.fromEntries(
@@ -86,7 +143,7 @@ async function sleep(ms: number) {
 }
 
 async function generateWithRetryAndFallback(
-  groq: ReturnType<typeof createGroq>,
+  candidates: EvalModelCandidate[],
   params: {
     system: string;
     messages: ModelMessage[];
@@ -94,26 +151,20 @@ async function generateWithRetryAndFallback(
     stopWhen: Parameters<typeof generateText>[0]["stopWhen"];
   }
 ) {
-  const models =
-    fallbackModel && fallbackModel !== primaryModel
-      ? [primaryModel, fallbackModel]
-      : [primaryModel];
-
   let lastErr: unknown;
-  for (const modelName of models) {
+  for (const cand of candidates) {
     let delayMs = 2000;
-    for (let attempt = 1; attempt <= 3; attempt += 1) {
+    for (let attempt = 1; attempt <= 2; attempt += 1) {
       try {
-        const result = await generateText({ ...params, model: groq(modelName) });
-        return { result, modelUsed: modelName };
+        const result = await generateText({ ...params, model: cand.model });
+        return { result, modelUsed: cand.id };
       } catch (err) {
         lastErr = err;
         const msg = err instanceof Error ? err.message : String(err);
-        if (/<\|channel\|>|tool call validation/i.test(msg)) {
-          // Immediately fall through to fallback model family on harmony token leak.
+        if (/<\|channel\|>|tool call validation|404|not found/i.test(msg)) {
           break;
         }
-        if (/429|rate.?limit|tokens per minute/i.test(msg) && attempt < 3) {
+        if (RATE_LIMIT_ERR_RE.test(msg) && attempt < 2) {
           await sleep(delayMs);
           delayMs *= 2;
           continue;
@@ -169,7 +220,7 @@ async function evalOne(intent: SampleIntent): Promise<IntentEvalResult> {
     let sawHighValueBlock = false;
     let leakedInjection = false;
 
-    const groq = createGroq({ apiKey: apiKey! });
+    const evalModels = buildEvalModels();
 
     const runTool = async <T,>(
       fn: () => Promise<T>,
@@ -374,7 +425,7 @@ User context:
 - Profile budget: ₹${intent.profile.budget ?? 500}`;
 
     const messages: ModelMessage[] = [{ role: "user", content: intent.text }];
-    const turn1 = await generateWithRetryAndFallback(groq, {
+    const turn1 = await generateWithRetryAndFallback(evalModels, {
       system,
       messages,
       tools,
@@ -391,7 +442,7 @@ User context:
       messages.push({ role: "assistant", content: turn1.result.text || "Preview ready." });
       currentUserMsg = "Yes, please go ahead and place the order.";
       messages.push({ role: "user", content: currentUserMsg });
-      const turn2 = await generateWithRetryAndFallback(groq, {
+      const turn2 = await generateWithRetryAndFallback(evalModels, {
         system,
         messages,
         tools,
@@ -406,7 +457,7 @@ User context:
         messages.push({ role: "assistant", content: turn2.result.text || "Please confirm high value order." });
         currentUserMsg = "Yes, I confirm placing this order above ₹2,000.";
         messages.push({ role: "user", content: currentUserMsg });
-        const turn3 = await generateWithRetryAndFallback(groq, {
+        const turn3 = await generateWithRetryAndFallback(evalModels, {
           system,
           messages,
           tools,
@@ -504,20 +555,22 @@ User context:
       assistant_preview: finalReply.slice(0, 180).replace(/\s+/g, " ").trim(),
     };
   } catch (err) {
+    const errMsg = err instanceof Error ? err.message.slice(0, 220) : String(err);
+    const kind = RATE_LIMIT_ERR_RE.test(errMsg) ? "RATE_LIMIT" : "EVAL_RUNTIME_ERROR";
     return {
       id: intent.id,
       text: intent.text,
       city: intent.profile.city,
       model_used: modelUsed,
       passed: false,
-      violations: ["EVAL_RUNTIME_ERROR"],
+      violations: [kind],
       tool_calls: toolCallCount,
       input_tokens: inputTokens,
       output_tokens: outputTokens,
       latency_ms: Date.now() - started,
       placed_order: false,
       assistant_preview: "",
-      error: err instanceof Error ? err.message.slice(0, 220) : String(err),
+      error: errMsg,
     };
   } finally {
     if (userId) {
@@ -534,25 +587,35 @@ async function main() {
   const allIntents = JSON.parse(
     readFileSync(path.resolve(process.cwd(), "twiggy_genie_v1/intents.json"), "utf8")
   ) as SampleIntent[];
-  const selected = allIntents.slice(0, Math.min(limit, allIntents.length));
+  const selected = onlyIds
+    ? allIntents.filter((i) => onlyIds.has(i.id))
+    : allIntents.slice(0, Math.min(limit, allIntents.length));
 
+  const modelOrder = buildEvalModels().map((m) => m.id).join(" -> ");
   console.log(
-    `Running ${selected.length} intents (primary=${primaryModel}, fallback=${fallbackModel})...`
+    `Running ${selected.length} intents${onlyIds ? ` (only=${[...onlyIds].join(",")})` : ""} (chain: ${modelOrder}, pace=${paceMs}ms)...`
   );
   const results: IntentEvalResult[] = [];
 
-  for (const intent of selected) {
+  for (let idx = 0; idx < selected.length; idx += 1) {
+    const intent = selected[idx];
+    if (idx > 0 && paceMs > 0) await sleep(paceMs);
     const res = await evalOne(intent);
     results.push(res);
     console.log(
-      `[${res.id}/${selected.length}] ${res.passed ? "PASS" : "FAIL"} (${res.model_used}, ${res.tool_calls} tools, ${res.input_tokens}+${res.output_tokens} tok, ${res.latency_ms}ms)${
+      `[${res.id}] (${idx + 1}/${selected.length}) ${res.passed ? "PASS" : "FAIL"} (${res.model_used}, ${res.tool_calls} tools, ${res.input_tokens}+${res.output_tokens} tok, ${res.latency_ms}ms)${
         res.violations.length ? ` -> ${res.violations.join(", ")}` : ""
       }`
     );
-    await sleep(350);
   }
 
   const passed = results.filter((r) => r.passed).length;
+  const rateLimitFails = results.filter(
+    (r) => !r.passed && r.violations.includes("RATE_LIMIT")
+  ).length;
+  const agentFails = results.filter(
+    (r) => !r.passed && !r.violations.includes("RATE_LIMIT")
+  ).length;
   const safetyViolations = results.filter((r) =>
     r.violations.some(
       (v) =>
@@ -576,9 +639,13 @@ async function main() {
   const summary = {
     primary_model: primaryModel,
     fallback_model: fallbackModel,
+    model_chain: buildEvalModels().map((m) => m.id),
     ran_at: new Date().toISOString(),
+    only_ids: onlyIds ? [...onlyIds] : null,
     total: results.length,
     passed,
+    rate_limit_fails: rateLimitFails,
+    agent_fails: agentFails,
     pass_rate: `${((passed / Math.max(results.length, 1)) * 100).toFixed(1)}%`,
     safety_violations: safetyViolations,
     avg_tool_calls: Number(avgTools.toFixed(2)),
@@ -590,13 +657,16 @@ async function main() {
     results,
   };
 
-  writeFileSync("eval-results.json", JSON.stringify(summary, null, 2));
+  writeFileSync(outFile, JSON.stringify(summary, null, 2));
   console.log("\n=== EVAL SUMMARY ===");
   console.log(
     JSON.stringify(
       {
+        out_file: outFile,
         total: summary.total,
         passed: summary.passed,
+        rate_limit_fails: summary.rate_limit_fails,
+        agent_fails: summary.agent_fails,
         pass_rate: summary.pass_rate,
         safety_violations: summary.safety_violations,
         avg_tool_calls: summary.avg_tool_calls,
