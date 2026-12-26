@@ -116,6 +116,11 @@ export const dishes = pgTable(
   ]
 );
 
+export interface OwnerConstraints {
+  diet: "veg" | "jain" | "eggetarian" | "nonveg";
+  allergens: string[];
+}
+
 export const carts = pgTable("carts", {
   id: uuid("id").defaultRandom().primaryKey(),
   userId: uuid("user_id")
@@ -123,6 +128,9 @@ export const carts = pgTable("carts", {
     .unique()
     .references(() => users.id, { onDelete: "cascade" }),
   restaurantId: text("restaurant_id").references(() => restaurants.id),
+  groupOrderId: uuid("group_order_id").references(() => groupOrders.id, {
+    onDelete: "set null",
+  }),
   sessionAllergens: jsonb("session_allergens")
     .$type<string[]>()
     .notNull()
@@ -145,9 +153,16 @@ export const cartItems = pgTable(
       .notNull()
       .references(() => dishes.id),
     quantity: integer("quantity").notNull(),
+    ownerKey: text("owner_key").notNull().default("host"),
+    ownerName: text("owner_name"),
+    ownerConstraints: jsonb("owner_constraints").$type<OwnerConstraints | null>(),
   },
   (table) => [
-    uniqueIndex("cart_items_cart_dish_uidx").on(table.cartId, table.dishId),
+    uniqueIndex("cart_items_cart_dish_owner_uidx").on(
+      table.cartId,
+      table.dishId,
+      table.ownerKey
+    ),
   ]
 );
 
@@ -191,6 +206,7 @@ export const orders = pgTable(
       .notNull()
       .unique()
       .references(() => confirmations.id),
+    groupParticipantCount: integer("group_participant_count"),
   },
   (table) => [index("orders_user_id_placed_at_idx").on(table.userId, table.placedAt)]
 );
@@ -208,8 +224,86 @@ export const orderItems = pgTable(
     name: text("name").notNull(),
     price: integer("price").notNull(),
     quantity: integer("quantity").notNull(),
+    ownerKey: text("owner_key").notNull().default("host"),
+    ownerName: text("owner_name"),
   },
   (table) => [index("order_items_order_id_idx").on(table.orderId)]
+);
+
+export const groupOrders = pgTable(
+  "group_orders",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    hostUserId: uuid("host_user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    restaurantId: text("restaurant_id")
+      .notNull()
+      .references(() => restaurants.id),
+    tokenHash: text("token_hash").notNull().unique(),
+    version: integer("version").notNull().default(1),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    lockedAt: timestamp("locked_at", { withTimezone: true }),
+    revokedAt: timestamp("revoked_at", { withTimezone: true }),
+    checkedOutOrderId: uuid("checked_out_order_id").references(() => orders.id),
+    participantCountSnapshot: integer("participant_count_snapshot"),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [index("group_orders_host_user_id_idx").on(table.hostUserId)]
+);
+
+export const groupParticipants = pgTable(
+  "group_participants",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    groupId: uuid("group_id")
+      .notNull()
+      .references(() => groupOrders.id, { onDelete: "cascade" }),
+    displayName: text("display_name").notNull(),
+    diet: dietEnum("diet").notNull(),
+    allergens: jsonb("allergens").$type<string[]>().notNull().default([]),
+    sessionTokenHash: text("session_token_hash").notNull().unique(),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [index("group_participants_group_id_idx").on(table.groupId)]
+);
+
+export const groupItems = pgTable(
+  "group_items",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    groupId: uuid("group_id")
+      .notNull()
+      .references(() => groupOrders.id, { onDelete: "cascade" }),
+    participantId: uuid("participant_id").references(
+      () => groupParticipants.id,
+      { onDelete: "cascade" }
+    ),
+    ownerKey: text("owner_key").notNull(),
+    dishId: text("dish_id")
+      .notNull()
+      .references(() => dishes.id),
+    quantity: integer("quantity").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    index("group_items_group_id_idx").on(table.groupId),
+    index("group_items_participant_id_idx").on(table.participantId),
+    uniqueIndex("group_items_group_owner_dish_uidx").on(
+      table.groupId,
+      table.ownerKey,
+      table.dishId
+    ),
+  ]
 );
 
 export const chats = pgTable(
