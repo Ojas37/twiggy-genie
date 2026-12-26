@@ -1,6 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   describeWmoCode,
+  formatCombinedGreeting,
+  formatCombinedLabel,
   formatWeatherReason,
   getWeather,
   getWeatherMode,
@@ -173,6 +175,78 @@ describe("weather mode mapping and formatting", () => {
     expect(describeWmoCode(61)).toBe("Rainy");
     expect(describeWmoCode(95)).toBe("Thunderstorm");
     expect(describeWmoCode(0)).toBe("Clear");
+  });
+
+  it("formats combined time-of-day and weather greetings and labels", () => {
+    expect(formatCombinedGreeting("Good evening", "Bengaluru", null)).toBe(
+      "Good evening"
+    );
+    expect(
+      formatCombinedGreeting("Good evening", "Mumbai", {
+        temp_c: 24.2,
+        is_raining: true,
+        condition: "Rainy",
+        source: "open-meteo",
+      })
+    ).toBe("Good evening — rainy, 24°C in Mumbai");
+    expect(
+      formatCombinedGreeting("Late-night craving?", "Delhi", {
+        temp_c: 16.8,
+        is_raining: false,
+        condition: "Foggy",
+        source: "open-meteo",
+      })
+    ).toBe("Late-night craving — cool, 17°C in Delhi");
+    expect(
+      formatCombinedGreeting("Good afternoon", "Chennai", {
+        temp_c: 35.6,
+        is_raining: false,
+        condition: "Clear",
+        source: "open-meteo",
+      })
+    ).toBe("Good afternoon — hot, 36°C in Chennai");
+    expect(
+      formatCombinedGreeting("Good evening", "Bengaluru", {
+        temp_c: 26.4,
+        is_raining: false,
+        condition: "Overcast",
+        source: "open-meteo",
+      })
+    ).toBe("Good evening — overcast, 26°C in Bengaluru");
+
+    expect(formatCombinedLabel("Dinner picks", null)).toBe("Dinner picks");
+    expect(
+      formatCombinedLabel("Dinner picks", {
+        temp_c: 24,
+        is_raining: true,
+        condition: "Rainy",
+        source: "open-meteo",
+      })
+    ).toBe("Rainy dinner picks");
+    expect(
+      formatCombinedLabel("Breakfast picks", {
+        temp_c: 18,
+        is_raining: false,
+        condition: "Foggy",
+        source: "open-meteo",
+      })
+    ).toBe("Cool breakfast picks");
+    expect(
+      formatCombinedLabel("Lunch picks", {
+        temp_c: 36,
+        is_raining: false,
+        condition: "Clear",
+        source: "open-meteo",
+      })
+    ).toBe("Hot lunch picks");
+    expect(
+      formatCombinedLabel("Quick snack picks", {
+        temp_c: 26,
+        is_raining: false,
+        condition: "Overcast",
+        source: "open-meteo",
+      })
+    ).toBe("Quick snack picks");
   });
 });
 

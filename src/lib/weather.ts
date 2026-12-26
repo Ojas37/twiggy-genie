@@ -68,6 +68,39 @@ export function formatWeatherReason(
   return `Hot in ${city}, ${rounded}°C`;
 }
 
+export function formatCombinedGreeting(
+  slotGreeting: string,
+  city: string,
+  weather: WeatherInfo | null
+): string {
+  if (!weather) return slotGreeting;
+  const base = slotGreeting.replace(/[!?]+$/, "").trim();
+  const rounded = Math.round(weather.temp_c);
+  const tag = weather.is_raining
+    ? "rainy"
+    : weather.temp_c < 20
+      ? "cool"
+      : weather.temp_c > 33
+        ? "hot"
+        : weather.condition.toLowerCase();
+  return `${base} — ${tag}, ${rounded}°C in ${city}`;
+}
+
+export function formatCombinedLabel(
+  baseLabel: string,
+  weather: WeatherInfo | null
+): string {
+  if (!weather) return baseLabel;
+  const mode = getWeatherMode(weather);
+  if (mode === "time_only") return baseLabel;
+  const prefix = weather.is_raining
+    ? "Rainy"
+    : weather.temp_c < 20
+      ? "Cool"
+      : "Hot";
+  return `${prefix} ${baseLabel.toLowerCase()}`;
+}
+
 export function resetWeatherCache(): void {
   weatherCache.clear();
 }

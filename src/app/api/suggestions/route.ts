@@ -5,7 +5,13 @@ import { dishes, profiles, restaurants } from "@/db/schema";
 import { getSessionUser } from "@/lib/auth";
 import { searchRestaurants } from "@/lib/commerce";
 import { calculateEtaMinutes } from "@/lib/commerce-math";
-import { formatWeatherReason, getWeather, getWeatherMode } from "@/lib/weather";
+import {
+  formatCombinedGreeting,
+  formatCombinedLabel,
+  formatWeatherReason,
+  getWeather,
+  getWeatherMode,
+} from "@/lib/weather";
 import {
   selectSafeWeatherSuggestions,
   type SuggestionPick,
@@ -153,11 +159,8 @@ export async function GET(req: NextRequest) {
     if (weatherPicks.length > 0) {
       return NextResponse.json({
         slot: slotInfo.slot,
-        greeting: slotInfo.greeting,
-        label:
-          mode === "warm_comfort"
-            ? "Warm comfort picks"
-            : "Cool & light picks",
+        greeting: formatCombinedGreeting(slotInfo.greeting, city, weather),
+        label: formatCombinedLabel(slotInfo.label, weather),
         city,
         weather_used: true,
         reason: weatherReason,
@@ -211,7 +214,7 @@ export async function GET(req: NextRequest) {
 
   return NextResponse.json({
     slot: slotInfo.slot,
-    greeting: slotInfo.greeting,
+    greeting: formatCombinedGreeting(slotInfo.greeting, city, weather),
     label: slotInfo.label,
     city,
     weather_used: false,
