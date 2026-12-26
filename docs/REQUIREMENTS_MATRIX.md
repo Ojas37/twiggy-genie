@@ -31,13 +31,13 @@
 | **Bonus: Time-of-day suggestions** | `src/app/api/suggestions/route.ts`, `src/components/GenieApp.tsx` | Live browser screenshot (`live-bonuses-1440x900.png`) | **PASS** | `suggestionsStatus: 200`, `slot: "late_night"`, `3` safe dishes shown, greeting rendered | 0 |
 | **Bonus: Weather suggestions** | `src/lib/weather.ts`, `src/lib/weather-suggestions.ts`, `/api/suggestions`, `GenieApp.tsx` | Unit tests (`tests/weather.test.ts`: mapping, guardrails, fail-safe fallback) + live Vercel `/api/suggestions` | **PASS** | Open-Meteo (no key, 3 s timeout, 30 min cache, city centroid only); every pick filtered via `evaluateDishSafety()` | 0 |
 | **Bonus: Voice ordering** | `src/components/GenieApp.tsx` (Web Speech API) | Live browser UI check (mic + `Voice off` toggle present) | **PARTIAL** | Buttons live (`hasVoiceToggle: true`, `hasMicBtn: true`), graceful unsupported fallback; **not tested with real microphone on Android/desktop Chrome** | Bonus partial |
-| **Bonus: Group orders** | `src/lib/groups.ts`, `/api/groups/*`, `/g`, `GroupHostPanel.tsx`, `drizzle/0004a_expand.sql` | `scripts/test-group-orders.ts` (`22/22`), `scripts/e2e-group-orders.ts` (3-context E2E), `judge-sim.ts` (`60/60`) on Docker `twiggy-dev` | **PARTIAL** *(branch only)* | Implemented & verified on `feat/group-orders` against `DATABASE_URL_DEV`; **not yet merged or applied to live Supabase** | Bonus pending merge |
-| **Engineering (10 pts)** | `README.md`, `ARCHITECTURE.md`, `docs/`, `tests/` | `typecheck`, `lint`, `test` (`62/62`), `build`, secret scan, public repo | **PASS** | All checks pass; AI usage log, matrix, and walkthrough committed | 0 |
+| **Bonus: Group orders** | `src/lib/groups.ts`, `/api/groups/*`, `/g`, `GroupHostPanel.tsx`, `drizzle/0004a_expand.sql`, `drizzle/0004b_contract.sql` | Live 3-context Playwright E2E (`2026-12-26`, host + veg friend + peanut-allergic nonveg friend, duplicate `D0001`), `judge-sim.ts` (`60/60`), prompt-capture (`0` leaks) | **PASS** | Live `v1.1-group`: `total=₹972`, `participants=3`, `outbox=1`, `DELIVERED`, `ALLERGEN_BLOCKED` on `D0010`, `/g` `Referrer-Policy: no-referrer`, `/api/groups` `401` unauth | 0 |
+| **Engineering (10 pts)** | `README.md`, `ARCHITECTURE.md`, `docs/`, `tests/` | `typecheck`, `lint`, `test` (`82/82`), `build`, secret scan, public repo | **PASS** | All checks pass; AI usage log, matrix, and walkthrough committed | 0 |
 
 ## Summary Count & Honest Score Estimate
-- **PASS:** `23` rows (`20` core/contract/good-to-have + `2` bonuses + engineering)
+- **PASS:** `24` rows (`20` core/contract/good-to-have + `3` bonuses + engineering)
 - **PARTIAL:** `1` row (`Voice` real-mic test pending)
-- **NOT BUILT:** `1` row (`Group orders` bonus)
+- **NOT BUILT:** `0` rows
 - **FAIL:** `0` rows
 
 | Rubric Area | Max | Honest Est. | Reason for Any Lost Points |
@@ -48,6 +48,6 @@
 | Agent quality (M4) | 20 | **19** | Live 5× flagship **`4/5`** (`0` `RATE_LIMIT`, `0` hallucinations; R3 called `add_to_cart` instead of `update_cart_item`) |
 | Guardrails (M5) | 15 | **15** | `60/60` live, `0/8` injections, `0` violations, groundedness + same-turn gate |
 | Evals (M6) | 10 | **10** | **`40/40` (`100.0%`)**, `0` safety violations, `0` rate-limit fails; earlier `34/40` run preserved |
-| Engineering | 10 | **10** | Live `dub1` deploy, daily cron, `62/62` tests, `README.md`, `ARCHITECTURE.md`, matrix, walkthrough |
+| Engineering | 10 | **10** | Live `dub1` deploy, daily cron, `82/82` tests, `README.md`, `ARCHITECTURE.md`, matrix, walkthrough |
 | **Core Subtotal** | **100** | **~99/100** | |
-| **Bonuses** (Hinglish + Time-of-day + Voice partial) | +30 | **~+12–18** | Hinglish & Time-of-day live; Voice UI live (real mic untested); Group orders not built |
+| **Bonuses** (Hinglish + Time-of-day/Weather + Group orders + Voice partial) | +30 | **~+20–26** | Hinglish, Time-of-day/Weather, and Group orders live (`2026-12-26`); Voice UI live (real mic untested) |

@@ -125,7 +125,7 @@ curl -X POST http://localhost:3000/api/eval/token \
 | Bonus: Hinglish (`haan kar do`, `nahi mat karo`, `badal diya`, etc.) | Done | `10/10` phrase check verified in `src/lib/approval.ts` |
 | Bonus: Time-of-day IST + Weather safe suggestions | Done | `/api/suggestions` + Open-Meteo (no key, 3 s timeout, 30 min in-memory cache; only city centroid lat/lng sent, never user data) |
 | Bonus: Voice ordering (Web Speech API + `speechSynthesis`) | Partial | Mic button + `Voice off/on` toggle live; graceful typed fallback (real Android mic test pending) |
-| Bonus: Group orders via shared link (`/g#<token>`) | Built on `feat/group-orders` (pending merge/live deploy) | [docs/GROUP_ORDERS.md](./docs/GROUP_ORDERS.md), `scripts/test-group-orders.ts` (`22/22`), `scripts/e2e-group-orders.ts` (3-context E2E pass on dev DB) |
+| Bonus: Group orders via shared link (`/g#<token>`) | Done (live `2026-12-26`, tag `v1.1-group`) | [docs/GROUP_ORDERS.md](./docs/GROUP_ORDERS.md), `scripts/test-group-orders.ts` (`22/22`), live 3-context E2E (`participants=3`, `DELIVERED`), `judge-sim.ts` (`60/60`) |
 
 ## Live Production Latency (30 Calls per Tool, `dub1` ↔ `eu-west-1`)
 
@@ -155,10 +155,10 @@ Measured against `https://twiggy-genie-ten-omega.vercel.app/mcp` (MCP connect: *
   - Automated Playwright test (`scripts/test-voice.ts`, mocked `SpeechRecognition` + `speechSynthesis` against live HTTPS): unsupported browser fallback, permission denied, `no-speech`/empty transcript, clear-chat + spoken `"yes"` → `0` orders, full mocked voice order → `1` order, cleaned spoken text, `cancel()` on send / tab hidden / toggle off.
 - **What was NOT tested:** Real-microphone testing has **not** yet been run manually on desktop Chrome or Android Chrome by the author *(update this line with your device and browser once you run the manual script)*. Background noise accuracy, Bluetooth headsets, iOS Safari voice quirks, and long Hinglish code-switching on real mics were not tested.
 
-## Group Orders (Branch `feat/group-orders`, Pending Merge)
+## Group Orders (Live as of `2026-12-26`, `v1.1-group`)
 
 - **Design doc:** [docs/GROUP_ORDERS.md](./docs/GROUP_ORDERS.md) · **Live migration checklist:** [scripts/migrate-group-orders-live.md](./scripts/migrate-group-orders-live.md)
-- **How to try locally (dev DB):**
+- **How to try (live or local):**
   1. Log in as a host on `/` (e.g. `veg@demo.test` / `twiggy-demo-123`).
   2. Click **Start a group order** in the right sidebar, pick an open restaurant (e.g. `R001`), and click **Create link**.
   3. Copy the `/g#<token>` share link and open it in two incognito windows (no account needed; token lives in the URL fragment with `Referrer-Policy: no-referrer`).
