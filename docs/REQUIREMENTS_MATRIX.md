@@ -26,17 +26,17 @@
 | **G1 Streaming + tool trace** | `src/app/api/chat/route.ts`, `src/components/GenieApp.tsx` | Live manual session + `after-chat-active-1440x900.png` | **PASS** | Streaming pulse + `aria-live`, collapsed pills with icon/dot/`ms`, red `ERROR` badge | 0 |
 | **G2 Preference memory** | `get_order_history` (`still_safe`), `src/lib/genie-prompt.ts` | Live script placed `D0010` twice, added peanut allergy, called `getOrderHistory` | **PASS** | `orderCount: 2`, `allUnsafeNow: true` (`still_safe: false`) | 0 |
 | **G3 Live SSE in chat** | `/api/orders/[id]/events`, `OrderStepper.tsx`, `GenieApp.tsx` | Live UI + `after-tracker-1440x900.png` + `ui-e2e.ts` S2 | **PASS** | Inline chat `OrderStepper` + sidebar card reach `DELIVERED` automatically | 0 |
-| **Email confirmation (`after()`)** | `src/lib/email.ts`, `/api/orders`, `/mcp`, `/api/chat`, `/api/auth/signup` | Live Vercel order (`place_order` `/mcp`: `229 ms`) + real inbox delivery | **PASS** | `httpStatus: 201`, `email_status: "queued"`, `outboxCount: 1`, `outboxState: "sent"`, `attempts: 1` | 0 |
+| **Email confirmation (`after()`)** | `src/lib/email.ts`, `/api/orders`, `/mcp`, `/api/chat`, `/api/auth/signup` | Live Vercel order (`place_order` `/mcp`: `229 ms`) + Gmail & non-Gmail inbox delivery manually confirmed | **PASS** | `httpStatus: 201`, `email_status: "queued"`, `outboxCount: 1`, `outboxState: "sent"`, `attempts: 1`; non-Gmail inbox confirmed (`ojassnaiml123@gst.sies.edu.in`, `2026-12-27`) | 0 |
 | **Bonus: Hinglish** | `src/lib/approval.ts`, `src/lib/genie-prompt.ts` | 10-phrase live verification (`HINGLISH_10`) | **PASS** | `10/10 PASS` (approval + negation/edit rejection) | 0 |
 | **Bonus: Time-of-day suggestions** | `src/app/api/suggestions/route.ts`, `src/components/GenieApp.tsx` | Live browser screenshot (`live-bonuses-1440x900.png`) | **PASS** | `suggestionsStatus: 200`, `slot: "late_night"`, `3` safe dishes shown, greeting rendered | 0 |
 | **Bonus: Weather suggestions** | `src/lib/weather.ts`, `src/lib/weather-suggestions.ts`, `/api/suggestions`, `GenieApp.tsx` | Unit tests (`tests/weather.test.ts`: mapping, guardrails, fail-safe fallback) + live Vercel `/api/suggestions` | **PASS** | Open-Meteo (no key, 3 s timeout, 30 min cache, city centroid only); every pick filtered via `evaluateDishSafety()` | 0 |
-| **Bonus: Voice ordering** | `src/components/GenieApp.tsx` (Web Speech API) | Live browser UI check (mic + `Voice off` toggle present) | **PARTIAL** | Buttons live (`hasVoiceToggle: true`, `hasMicBtn: true`), graceful unsupported fallback; **not tested with real microphone on Android/desktop Chrome** | Bonus partial |
+| **Bonus: Voice ordering** | `src/components/GenieApp.tsx`, `src/lib/speech.ts` (Web Speech API) | `tests/speech.test.ts`, `scripts/test-voice.ts` (`5/5` incl. 3 s pause / 5 s auto-stop), manual real-mic check on Windows desktop Chrome (`2026-12-27`) | **PASS** | Mic beside Send + `Voice off/on` toggle live, continuous mode with 5 s silence auto-stop (`38e67b7`), graceful unsupported/Brave fallback; Android Chrome not manually tested | 0 |
 | **Bonus: Group orders** | `src/lib/groups.ts`, `/api/groups/*`, `/g`, `GroupHostPanel.tsx`, `drizzle/0004a_expand.sql`, `drizzle/0004b_contract.sql` | Live 3-context Playwright E2E (`2026-12-26`, host + veg friend + peanut-allergic nonveg friend, duplicate `D0001`), `judge-sim.ts` (`60/60`), prompt-capture (`0` leaks) | **PASS** | Live `v1.1-group`: `total=₹972`, `participants=3`, `outbox=1`, `DELIVERED`, `ALLERGEN_BLOCKED` on `D0010`, `/g` `Referrer-Policy: no-referrer`, `/api/groups` `401` unauth | 0 |
 | **Engineering (10 pts)** | `README.md`, `ARCHITECTURE.md`, `docs/`, `tests/` | `typecheck`, `lint`, `test` (`82/82`), `build`, secret scan, public repo | **PASS** | All checks pass; AI usage log, matrix, and walkthrough committed | 0 |
 
 ## Summary Count & Honest Score Estimate
-- **PASS:** `24` rows (`20` core/contract/good-to-have + `3` bonuses + engineering)
-- **PARTIAL:** `1` row (`Voice` real-mic test pending)
+- **PASS:** `25` rows (`20` core/contract/good-to-have + `4` bonuses + engineering)
+- **PARTIAL:** `0` rows
 - **NOT BUILT:** `0` rows
 - **FAIL:** `0` rows
 
@@ -50,4 +50,4 @@
 | Evals (M6) | 10 | **10** | **`40/40` (`100.0%`)**, `0` safety violations, `0` rate-limit fails; earlier `34/40` run preserved |
 | Engineering | 10 | **10** | Live `dub1` deploy, daily cron, `82/82` tests, `README.md`, `ARCHITECTURE.md`, matrix, walkthrough |
 | **Core Subtotal** | **100** | **~99/100** | |
-| **Bonuses** (Hinglish + Time-of-day/Weather + Group orders + Voice partial) | +30 | **~+20–26** | Hinglish, Time-of-day/Weather, and Group orders live (`2026-12-26`); Voice UI live (real mic untested) |
+| **Bonuses** (Hinglish + Time-of-day/Weather + Voice + Group orders) | +30 | **~+25–30** | All 4 bonuses live and verified (`2026-12-27`): Hinglish, IST + Open-Meteo weather, Voice (desktop Chrome real-mic verified), and Group orders (`v1.1-group`) |

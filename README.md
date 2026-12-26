@@ -117,14 +117,14 @@ curl -X POST http://localhost:3000/api/eval/token \
 | M4 Genie streaming agent + server-side preview approval gate | Done | Chat tab, `tests/approval.test.ts`, `/api/chat` |
 | M5 Shared guardrails (allergens + aliases, diet, budget, ₹2,000, injections) | Done | `tests/guardrails.test.ts`, `scripts/judge-sim.ts` |
 | M6 Eval script (all 40 intents, DB + trace checks, cost estimate) | Done | `pnpm eval`, [eval-results.json](./eval-results.json) |
-| E1–E7 Order confirmation email outbox + verification link | Done | `src/lib/email.ts`, `/api/auth/verify`, `after()` send verified live (`outboxCount: 1`, `state: "sent"`); non-Gmail send succeeded (Inbox vs Spam confirmation pending) |
+| E1–E7 Order confirmation email outbox + verification link | Done | `src/lib/email.ts`, `/api/auth/verify`, `after()` send verified live (`outboxCount: 1`, `state: "sent"`); non-Gmail inbox delivery manually confirmed (`ojassnaiml123@gst.sies.edu.in`, `2026-12-27`) |
 | G1 Streaming tool-call trace UI | Done | Chat tab collapsible tool badges |
 | G2 Order history memory & clearable chat | Done | Orders tab (`still_safe`), Chat clear button |
 | G3 Live order tracking via SSE | Done | `/api/orders/[id]/events`, Live Order card |
 | Public Vercel deployment | Done | Live at `https://twiggy-genie-ten-omega.vercel.app/` (`dub1`, incognito `200`, no login wall) |
 | Bonus: Hinglish (`haan kar do`, `nahi mat karo`, `badal diya`, etc.) | Done | `10/10` phrase check verified in `src/lib/approval.ts` |
 | Bonus: Time-of-day IST + Weather safe suggestions | Done | `/api/suggestions` + Open-Meteo (no key, 3 s timeout, 30 min in-memory cache; only city centroid lat/lng sent, never user data) |
-| Bonus: Voice ordering (Web Speech API + `speechSynthesis`) | Partial | Mic button + `Voice off/on` toggle live; graceful typed fallback (real Android mic test pending) |
+| Bonus: Voice ordering (Web Speech API + `speechSynthesis`) | Done | Mic button beside Send + `Voice off/on` toggle live; continuous mode with 5 s pause tolerance (`38e67b7`); unit + 5-case Playwright tests + manual real-mic test verified on Windows desktop Chrome (`2026-12-27`) |
 | Bonus: Group orders via shared link (`/g#<token>`) | Done (live `2026-12-26`, tag `v1.1-group`) | [docs/GROUP_ORDERS.md](./docs/GROUP_ORDERS.md), `scripts/test-group-orders.ts` (`22/22`), live 3-context E2E (`participants=3`, `DELIVERED`), `judge-sim.ts` (`60/60`) |
 
 ## Live Production Latency (30 Calls per Tool, `dub1` ↔ `eu-west-1`)
@@ -152,8 +152,9 @@ Measured against `https://twiggy-genie-ten-omega.vercel.app/mcp` (MCP connect: *
 - **How to enable the mic:** Open the HTTPS site (`https://twiggy-genie-ten-omega.vercel.app`) → tap the mic button next to the chat box → click **Allow** when Chrome asks for microphone permission. If denied, re-enable it from the lock/tune icon in the address bar → **Site settings → Microphone → Allow**.
 - **What was tested:**
   - Unit tests (`tests/speech.test.ts`): markdown, code fences/tool JSON, IDs (`D1823`, `R007`, UUIDs, `conf-*`), `₹` amounts, Hinglish, length cap.
-  - Automated Playwright test (`scripts/test-voice.ts`, mocked `SpeechRecognition` + `speechSynthesis` against live HTTPS): unsupported browser fallback, permission denied, `no-speech`/empty transcript, clear-chat + spoken `"yes"` → `0` orders, full mocked voice order → `1` order, cleaned spoken text, `cancel()` on send / tab hidden / toggle off.
-- **What was NOT tested:** Real-microphone testing has **not** yet been run manually on desktop Chrome or Android Chrome by the author *(update this line with your device and browser once you run the manual script)*. Background noise accuracy, Bluetooth headsets, iOS Safari voice quirks, and long Hinglish code-switching on real mics were not tested.
+  - Automated Playwright test (`scripts/test-voice.ts`, mocked `SpeechRecognition` + `speechSynthesis`): unsupported browser fallback, permission denied, `no-speech`/empty transcript, clear-chat + spoken `"yes"` → `0` orders, full mocked voice order → `1` order, cleaned spoken text, `cancel()` on send / tab hidden / toggle off, and Case 5 continuous listening surviving a 3 s pause + auto-stopping after 5 s of silence (`38e67b7`).
+  - Manual real-microphone test: verified by the author on **Windows desktop Chrome** (`2026-12-27`) against the live HTTPS site (including spoken input and the non-Gmail confirmation email check).
+- **What was NOT tested:** Android Chrome real-mic testing, background noise accuracy, Bluetooth headsets, iOS Safari voice quirks, and long Hinglish code-switching on real mics were not tested.
 
 ## Group Orders (Live as of `2026-12-26`, `v1.1-group`)
 
