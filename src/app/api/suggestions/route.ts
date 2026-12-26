@@ -145,6 +145,7 @@ export async function GET(req: NextRequest) {
       mode,
       policy: { diet, profileAllergens: allergens },
       budget,
+      preferredCuisines: slotInfo.preferredCuisines,
       enforceHours,
       limit: 3,
     });

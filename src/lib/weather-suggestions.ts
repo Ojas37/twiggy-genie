@@ -85,6 +85,7 @@ export function selectSafeWeatherSuggestions(params: {
   mode: WeatherMode;
   policy: GuardrailPolicy;
   budget: number;
+  preferredCuisines?: readonly string[];
   enforceHours?: boolean;
   now?: Date;
   limit?: number;
@@ -94,6 +95,7 @@ export function selectSafeWeatherSuggestions(params: {
     mode,
     policy,
     budget,
+    preferredCuisines = [],
     enforceHours = false,
     now,
     limit = 3,
@@ -102,6 +104,8 @@ export function selectSafeWeatherSuggestions(params: {
   if (mode === "time_only") return [];
   const keywords =
     mode === "warm_comfort" ? WARM_COMFORT_KEYWORDS : COOL_LIGHT_KEYWORDS;
+  const slotCuisines = new Set(preferredCuisines.map((c) => c.toLowerCase()));
+  const inSlot = (cuisine: string) => slotCuisines.has(cuisine.toLowerCase());
 
   const matched = candidates
     .filter((c) => {
@@ -124,7 +128,15 @@ export function selectSafeWeatherSuggestions(params: {
       );
       return safety.allowed;
     })
-    .sort((a, b) => b.rating - a.rating || a.eta_minutes - b.eta_minutes || a.price - b.price);
+    .sort((a, b) => {
+      const slotDiff = Number(inSlot(b.cuisine)) - Number(inSlot(a.cuisine));
+      return (
+        slotDiff ||
+        b.rating - a.rating ||
+        a.eta_minutes - b.eta_minutes ||
+        a.price - b.price
+      );
+    });
 
   const picks: SuggestionPick[] = [];
   const seenDish = new Set<string>();

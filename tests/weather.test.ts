@@ -218,6 +218,18 @@ describe("selectSafeWeatherSuggestions guardrails", () => {
       })
     ).toEqual([]);
   });
+
+  it("prefers weather-matched dishes that also match the current IST time-slot cuisines", () => {
+    const picks = selectSafeWeatherSuggestions({
+      candidates: baseCandidates,
+      mode: "cool_light",
+      policy: { diet: "veg", profileAllergens: ["peanut"] },
+      budget: 500,
+      // D1007 (rating 4.3, Street Food) should outrank D1005 (rating 4.4, Dessert) during snack slot.
+      preferredCuisines: ["Street Food"],
+    });
+    expect(picks.map((p) => p.dish_id)).toEqual(["D1007", "D1005"]);
+  });
 });
 
 describe("getWeather helper", () => {
