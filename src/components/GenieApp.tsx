@@ -1500,7 +1500,7 @@ export default function GenieApp() {
                     <div className="space-y-1">
                       <p className="text-tg-base font-semibold text-tg-text">
                         {timeSuggestions
-                          ? `${timeSuggestions.greeting}! What would you like to eat?`
+                          ? `${/[!?]$/.test(timeSuggestions.greeting) ? timeSuggestions.greeting : `${timeSuggestions.greeting}!`} What would you like to eat?`
                           : "Welcome! What would you like to eat?"}
                       </p>
                       <p className="text-tg-xs text-tg-text-muted">
