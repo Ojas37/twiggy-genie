@@ -87,7 +87,7 @@ export function clearGuestCookie(res: NextResponse, groupId: string): void {
 
 export function sanitizeDisplayName(raw: string): string | null {
   const stripped = raw.replace(/[\r\n\x00-\x1F\x7F]+/g, " ").trim().replace(/\s+/g, " ");
-  if (stripped.length < 1 || stripped.length > 40) return null;
+  if (stripped.length < 1 || stripped.length > 64) return null;
   // Allow printable letters, digits, spaces, and basic safe punctuation.
   if (!/^[\p{L}\p{N} .'-]+$/u.test(stripped)) return null;
   return stripped;
