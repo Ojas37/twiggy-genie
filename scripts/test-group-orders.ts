@@ -431,7 +431,7 @@ async function main() {
     const host3 = await makeUser("caps", "nonveg", [], 5000);
     const g3 = await createGroupOrder(host3, "R001");
     const tok3 = g3.share_url.slice(3);
-    const joinedList = [];
+    const joinedList: Awaited<ReturnType<typeof joinGroupByToken>>[] = [];
     for (let i = 1; i <= 10; i += 1) {
       joinedList.push(
         await joinGroupByToken(tok3, {
@@ -514,7 +514,7 @@ async function main() {
     ok("recheckout-after-clear-and-revoke-expiry");
 
     // Unused variable guard
-    assert.ok(updateGroupItem && emailOutbox && groupB && friendB);
+    assert.ok(typeof updateGroupItem === "function" && emailOutbox && groupB && friendB);
 
     console.log(`\nGROUP_ORDERS_INTEGRATION_PASS: ${passed}/${passed} checks passed!`);
   } finally {

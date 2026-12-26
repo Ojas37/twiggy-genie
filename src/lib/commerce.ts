@@ -1292,11 +1292,14 @@ export async function placeOrder(
       );
     }
 
-    const ownerKeys = new Set(itemRows.map((r) => r.itemOwnerKey ?? "host"));
-    const isGroupOrder =
-      Boolean(head.cartGroupOrderId) ||
-      [...ownerKeys].some((k) => k !== "host");
-    const groupParticipantCount = isGroupOrder ? ownerKeys.size : null;
+    const friendKeys = new Set(
+      itemRows
+        .map((r) => r.itemOwnerKey ?? "host")
+        .filter((k) => k !== "host")
+    );
+    const isGroupOrder = Boolean(head.cartGroupOrderId) || friendKeys.size > 0;
+    // Always count the host plus every distinct friend in the group order.
+    const groupParticipantCount = isGroupOrder ? 1 + friendKeys.size : null;
 
     const [createdOrder] = await tx
       .insert(orders)

@@ -162,8 +162,8 @@ Measured against `https://twiggy-genie-ten-omega.vercel.app/mcp` (MCP connect: *
   1. Log in as a host on `/` (e.g. `veg@demo.test` / `twiggy-demo-123`).
   2. Click **Start a group order** in the right sidebar, pick an open restaurant (e.g. `R001`), and click **Create link**.
   3. Copy the `/g#<token>` share link and open it in two incognito windows (no account needed; token lives in the URL fragment with `Referrer-Policy: no-referrer`).
-  4. Join with different diets/allergens (e.g. `Aarav` veg, `Priya` nonveg + peanut allergy). Each guest sees only their own allergens and other guests' display name + diet badge; `add` enforces each owner's guardrails.
-  5. Host watches 3 s `?since=<version>` `304` polling updates, clicks **Lock** (can **Unlock** before placing) → **Checkout** → **Preview Order** → **Confirm & Place**.
+  4. Join with different diets/allergens (display names `1–64` printable chars; e.g. `Aarav` veg, `Priya` nonveg + peanut allergy). Each guest sees only their own allergens and other guests' display name + diet badge; `add` enforces each owner's guardrails.
+  5. Host watches 3 s `?since=<version>` `304` polling updates, clicks **Lock** (can **Unlock** before placing) → **Checkout** → **Preview Order** → **Confirm & Place**. Order email reads `"Group order with N people"` (counting host + all friends with items in the order).
 - **Safety:** `owner_constraints` is stored per `cart_items` row (unique index `(cart_id, dish_id, owner_key)`), re-checked per owner on `placeOrder`, excluded from `get_order_history` (`owner_key = 'host'`), and never exposed as raw display names in MCP/LLM tool outputs (`"Friend 1"`, `"Friend 2"`, etc.).
 
 ## Weather-Aware Suggestions (Open-Meteo)

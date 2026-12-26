@@ -126,7 +126,7 @@ async function main() {
 
     const dbOrders = await db.select().from(orders).where(eq(orders.userId, host.userId));
     assert.equal(dbOrders.length, 1, `Expected 1 order, got ${dbOrders.length}`);
-    assert.equal(dbOrders[0].groupParticipantCount, 2, "Expected 2 participants (Aarav + Priya)");
+    assert.equal(dbOrders[0].groupParticipantCount, 3, "Expected 3 participants (host + Aarav + Priya)");
     const outbox = await db
       .select()
       .from(emailOutbox)

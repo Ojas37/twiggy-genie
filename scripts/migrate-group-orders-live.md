@@ -33,4 +33,7 @@
 
 ## Rollback Plan
 - **Before `0004b` is applied:** Simply redeploy the **`v1.0-core`** tag on Vercel. `0004a` is strictly additive and keeps `cart_items_cart_dish_uidx (cart_id, dish_id)`, so `v1.0-core` continues running with zero DB rollback needed.
-- **After `0004b` is applied:** Redeploy `v1.0-core` ONLY if no cart currently contains two rows with the same `(cart_id, dish_id)`; otherwise clear multi-owner rows first, re-create `cart_items_cart_dish_uidx`, and redeploy `v1.0-core`.
+- **After `0004b` is applied:**
+  1. Run [`scripts/rollback-group-orders.sql`](./rollback-group-orders.sql) against the database (deletes active `cart_items` where `owner_key <> 'host'`, clears `carts.group_order_id`, resets empty carts, and recreates `cart_items_cart_dish_uidx (cart_id, dish_id)`). Historical `orders`/`order_items` remain intact.
+  2. Redeploy the **`v1.0-core`** tag on Vercel.
+  3. Verify `GET /api/health` and run `scripts/judge-sim.ts` (`60/60`).

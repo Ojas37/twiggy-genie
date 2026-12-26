@@ -420,7 +420,7 @@ export async function joinGroupByToken(
   if (!cleanName) {
     throw new CommerceError(
       "BAD_REQUEST",
-      "Display name must be 1–40 printable characters.",
+      "Display name must be 1–64 printable characters.",
       400
     );
   }

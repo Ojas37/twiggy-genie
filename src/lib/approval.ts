@@ -243,6 +243,37 @@ export function stripModelControlTokens(text: string): string {
   return text.replace(/<\|[^|]*\|>/g, "").trim();
 }
 
+export function formatCartSummaryForLlm(
+  liveCart: {
+    restaurant?: { name: string; id: string } | null;
+    items: Array<{
+      quantity: number;
+      name: string;
+      dish_id: string;
+      price: number;
+      spice_level: number;
+      is_host?: boolean;
+      owner_label?: string;
+    }>;
+    total: number;
+    limits: { max_total: number | null };
+  } | null
+): string {
+  if (!liveCart || liveCart.items.length === 0) return "empty";
+  return `${liveCart.restaurant?.name ?? "Restaurant"} (${liveCart.restaurant?.id ?? ""}): ${liveCart.items
+    .map(
+      (i) =>
+        `${i.quantity}× ${i.name} (${i.dish_id}, ₹${i.price} each, spice=${i.spice_level}${
+          i.is_host === false ? `, ${i.owner_label ?? "Friend"} [read-only]` : ""
+        })`
+    )
+    .join(", ")} | total=₹${liveCart.total}${
+    liveCart.limits.max_total !== null
+      ? ` | hard_cap=₹${liveCart.limits.max_total}`
+      : ""
+  }`;
+}
+
 const ORDER_PLACED_CLAIM_RE =
   /\b(order\s+(?:has\s+been|is|was)\s+(?:placed|confirmed)|your\s+order\s+is\s+on\s+the\s+way|order\s+placed[!.,\s]|order\s+(?:ho\s+gaya|kar\s+diya))\b/i;
 

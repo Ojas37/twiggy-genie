@@ -66,7 +66,7 @@ sequenceDiagram
 2. **`group_participants`**
    - `id` (`uuid`, PK)
    - `group_id` (`uuid`, FK → `group_orders.id` ON DELETE CASCADE, indexed)
-   - `display_name` (`text`, NOT NULL — validated length `1–40`, trimmed, control/CRLF chars stripped)
+   - `display_name` (`text`, NOT NULL — validated length `1–64`, trimmed, control/CRLF chars stripped)
    - `diet` (`diet` enum, NOT NULL — validated via `normalizeDiet`)
    - `allergens` (`jsonb string[]`, NOT NULL, default `[]` — validated via `parseAllergenList`, same aliases as profile)
    - `session_token_hash` (`text`, UNIQUE — SHA-256 hex of random 256-bit guest cookie secret)
@@ -114,7 +114,7 @@ sequenceDiagram
 - **Per-group guest session cookie (`twiggy_guest_<shortId>`):** Named per group using the first 8 hex chars of `group_id` (e.g. `twiggy_guest_a1b2c3d4`), so one browser can even join multiple groups without overwriting cookies! Random 256-bit secret, SHA-256 hashed in `group_participants.session_token_hash`, set `HttpOnly`, `SameSite=Lax`, `Secure` in prod, `Path=/api/groups`.
   - Completely separate from `twiggy_session` and `api_tokens` — can **never** authenticate `/api/cart`, `/api/orders`, `/api/chat`, `/api/profile`, `/api/tokens`, `/api/suggestions`, or `/mcp` (all return `401`).
   - Scoped strictly to `participant.groupId === route groupId` — cookie for group A fails on group B (`401`/`403`).
-- **Display name hygiene & LLM isolation:** Strip CRLF/control chars (`[\r\n\x00-\x1F\x7F]`), require `1–40` chars, allow printable letters/numbers/spaces/basic punctuation (`' . -`). Always render as React text (never `dangerouslySetInnerHTML`), escape in email via `escapeHtml(stripCrlf(...))`. **Tool outputs seen by any LLM NEVER contain participant display names — always `"Friend 1"`, `"Friend 2"`, etc.**
+- **Display name hygiene & LLM isolation:** Strip CRLF/control chars (`[\r\n\x00-\x1F\x7F]`), require `1–64` chars, allow printable letters/numbers/spaces/basic punctuation (`' . -`). Always render as React text (never `dangerouslySetInnerHTML`), escape in email via `escapeHtml(stripCrlf(...))`. **Tool outputs seen by any LLM NEVER contain participant display names — always `"Friend 1"`, `"Friend 2"`, etc.**
 - **Privacy boundary (host vs guest vs guest):**
   - **Host** sees: all participants (`display_name`, `diet`, `allergens`), all items, subtotals, group total.
   - **Guest** sees: restaurant (no `description`), status, `version`, `expires_at`, **own** `allergens` + own items, and other participants' **`display_name` and `diet` badges ONLY (NOT other guests' allergen lists!)**.
