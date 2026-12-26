@@ -45,6 +45,7 @@ export async function POST(req: NextRequest) {
       email: users.email,
       passwordHash: users.passwordHash,
       emailVerified: users.emailVerified,
+      tokenVersion: users.tokenVersion,
     })
     .from(users)
     .where(eq(users.email, email))
@@ -72,6 +73,6 @@ export async function POST(req: NextRequest) {
       email_verified: rows[0].emailVerified,
     },
   });
-  setSessionCookie(res, rows[0].id);
+  setSessionCookie(res, rows[0].id, rows[0].tokenVersion);
   return res;
 }

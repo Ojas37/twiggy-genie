@@ -50,20 +50,21 @@ function signPayload(payloadB64: string): string {
 
 export function createSessionValue(
   userId: string,
-  now: Date = new Date()
+  now: Date = new Date(),
+  tokenVersion = 1
 ): string {
   const exp = Math.floor(now.getTime() / 1000) + SESSION_TTL_SECONDS;
-  const payloadB64 = Buffer.from(JSON.stringify({ uid: userId, exp })).toString(
-    "base64url"
-  );
+  const payloadB64 = Buffer.from(
+    JSON.stringify({ uid: userId, exp, tv: tokenVersion })
+  ).toString("base64url");
   const sig = signPayload(payloadB64);
   return `${payloadB64}.${sig}`;
 }
 
-export function verifySessionValue(
+export function verifySessionPayload(
   cookieValue: string,
   now: Date = new Date()
-): string | null {
+): { uid: string; tv: number } | null {
   const parts = cookieValue.split(".");
   if (parts.length !== 2) return null;
   const [payloadB64, sigB64] = parts;
@@ -83,25 +84,42 @@ export function verifySessionValue(
   try {
     const parsed = JSON.parse(
       Buffer.from(payloadB64, "base64url").toString("utf8")
-    ) as { uid?: unknown; exp?: unknown };
+    ) as { uid?: unknown; exp?: unknown; tv?: unknown };
     if (typeof parsed.uid !== "string" || typeof parsed.exp !== "number") {
       return null;
     }
     if (parsed.exp <= Math.floor(now.getTime() / 1000)) return null;
-    return parsed.uid;
+    const tv =
+      typeof parsed.tv === "number" && Number.isInteger(parsed.tv) ? parsed.tv : 1;
+    return { uid: parsed.uid, tv };
   } catch {
     return null;
   }
 }
 
-export function setSessionCookie(res: NextResponse, userId: string): void {
-  res.cookies.set(SESSION_COOKIE_NAME, createSessionValue(userId), {
-    httpOnly: true,
-    sameSite: "lax",
-    secure: process.env.NODE_ENV === "production",
-    path: "/",
-    maxAge: SESSION_TTL_SECONDS,
-  });
+export function verifySessionValue(
+  cookieValue: string,
+  now: Date = new Date()
+): string | null {
+  return verifySessionPayload(cookieValue, now)?.uid ?? null;
+}
+
+export function setSessionCookie(
+  res: NextResponse,
+  userId: string,
+  tokenVersion = 1
+): void {
+  res.cookies.set(
+    SESSION_COOKIE_NAME,
+    createSessionValue(userId, new Date(), tokenVersion),
+    {
+      httpOnly: true,
+      sameSite: "lax",
+      secure: process.env.NODE_ENV === "production",
+      path: "/",
+      maxAge: SESSION_TTL_SECONDS,
+    }
+  );
 }
 
 export function clearSessionCookie(res: NextResponse): void {
@@ -120,23 +138,25 @@ export async function getSessionUser(
   const cookie = req.cookies.get(SESSION_COOKIE_NAME)?.value;
   if (!cookie) return null;
 
-  const userId = verifySessionValue(cookie);
-  if (!userId) return null;
+  const payload = verifySessionPayload(cookie);
+  if (!payload) return null;
 
   const rows = await db
     .select({
       id: users.id,
       email: users.email,
       emailVerified: users.emailVerified,
+      tokenVersion: users.tokenVersion,
       isEval: users.isEval,
       expiresAt: users.expiresAt,
     })
     .from(users)
-    .where(eq(users.id, userId))
+    .where(eq(users.id, payload.uid))
     .limit(1);
 
   if (rows.length === 0) return null;
   const user = rows[0];
+  if (user.tokenVersion !== payload.tv) return null;
   if (user.expiresAt && user.expiresAt.getTime() <= Date.now()) return null;
 
   return {

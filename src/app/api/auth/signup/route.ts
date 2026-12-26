@@ -123,6 +123,6 @@ export async function POST(req: NextRequest) {
       await sendVerificationEmail(userId, emailAddr).catch(() => {});
     });
   }
-  setSessionCookie(res, user.id);
+  setSessionCookie(res, user.id, 1);
   return res;
 }

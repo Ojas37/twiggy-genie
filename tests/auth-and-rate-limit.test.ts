@@ -5,6 +5,7 @@ import {
   hashApiToken,
   isAllowedOrigin,
   normalizeCityName,
+  verifySessionPayload,
   verifySessionValue,
 } from "../src/lib/auth";
 import { checkRateLimit, resetRateLimits } from "../src/lib/rate-limit";
@@ -32,6 +33,17 @@ describe("session cookie signing", () => {
     const cookie = createSessionValue("user-123", createdAt);
     const eightDaysLater = new Date(createdAt.getTime() + 8 * 24 * 60 * 60 * 1000);
     expect(verifySessionValue(cookie, eightDaysLater)).toBeNull();
+  });
+
+  it("embeds token_version so logout invalidation detects stale cookies", () => {
+    const now = new Date("2026-12-21T10:00:00.000Z");
+    const v1 = createSessionValue("user-123", now, 1);
+    const v2 = createSessionValue("user-123", now, 2);
+    expect(verifySessionPayload(v1, now)).toEqual({ uid: "user-123", tv: 1 });
+    expect(verifySessionPayload(v2, now)).toEqual({ uid: "user-123", tv: 2 });
+    expect(verifySessionPayload(v1, now)?.tv).not.toBe(
+      verifySessionPayload(v2, now)?.tv
+    );
   });
 });
 

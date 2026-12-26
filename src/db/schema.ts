@@ -30,6 +30,7 @@ export const users = pgTable("users", {
     withTimezone: true,
   }),
   chatLockedUntil: timestamp("chat_locked_until", { withTimezone: true }),
+  tokenVersion: integer("token_version").notNull().default(1),
   isEval: boolean("is_eval").notNull().default(false),
   expiresAt: timestamp("expires_at", { withTimezone: true }),
   createdAt: timestamp("created_at", { withTimezone: true })
