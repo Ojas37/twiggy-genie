@@ -84,7 +84,7 @@ curl -X POST http://localhost:3000/api/eval/token \
     }
   }
   ```
-- **Claude Desktop (`claude_desktop_config.json`, config ready — manual test inside Claude Desktop app pending confirmation):**
+- **Claude Desktop (`claude_desktop_config.json`, confirmed working live on Windows `2026-12-27`):**
   1. Get a bearer token (from the **Settings** tab after signing in, or via `POST https://twiggy-genie-ten-omega.vercel.app/api/eval/token`):
      ```bash
      curl -X POST https://twiggy-genie-ten-omega.vercel.app/api/eval/token \
@@ -108,7 +108,7 @@ curl -X POST http://localhost:3000/api/eval/token \
        }
      }
      ```
-  *(Previously verified over CLI JSON-RPC stdio via `npx -y mcp-remote` returning all `11` tools; in-app Claude Desktop verification awaits user confirmation.)*
+  *(Verified both via CLI JSON-RPC stdio returning all `11` tools and manually inside **Claude Desktop on Windows** on `2026-12-27`.)*
 
 ### Tools Exposed
 
