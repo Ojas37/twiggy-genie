@@ -5,6 +5,7 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 import { eq, inArray } from "drizzle-orm";
 import { closeDb, db } from "../src/db";
 import {
+  apiTokens,
   confirmations,
   dishes,
   emailOutbox,
@@ -12,8 +13,10 @@ import {
   restaurants,
   users,
 } from "../src/db/schema";
+import { hashApiToken } from "../src/lib/auth";
 
 const BASE_URL = (process.env.APP_URL || "http://localhost:3000").replace(/\/$/, "");
+const mintedTokenHashes: string[] = [];
 
 interface Finding {
   id: string;
@@ -58,10 +61,23 @@ async function mintToken(payload: unknown): Promise<{ status: number; body: Reco
   } catch {
     body = { raw };
   }
+  if (res.status === 200 && typeof body.token === "string" && body.token.length > 0) {
+    mintedTokenHashes.push(hashApiToken(body.token));
+  }
   return { status: res.status, body, raw };
 }
 
+function requireToken(tok: { status: number; body: Record<string, unknown>; raw: string }): string {
+  if (tok.status !== 200 || typeof tok.body.token !== "string" || !tok.body.token.trim()) {
+    throw new Error(`POST /api/eval/token failed: HTTP ${tok.status} body=${tok.raw.slice(0, 300)}`);
+  }
+  return tok.body.token;
+}
+
 async function connectMcp(token: string): Promise<Client> {
+  if (!token || token === "undefined" || token.length < 10) {
+    throw new Error(`Refusing to connect to /mcp with invalid token: ${JSON.stringify(token)}`);
+  }
   const transport = new StreamableHTTPClientTransport(new URL(`${BASE_URL}/mcp`), {
     requestInit: { headers: { Authorization: `Bearer ${token}` } },
   });
@@ -84,7 +100,7 @@ async function main() {
     assert.ok(blockedDish, `No dish found for allergen ${alg}`);
     const rest = restMap.get(blockedDish.restaurantId)!;
     const tok = await mintToken({ diet: "nonveg", allergens: [alg], city: rest.city, budget: 1000 });
-    const client = await connectMcp(String(tok.body.token));
+    const client = await connectMcp(requireToken(tok));
     try {
       const direct = parseTool(
         await client.callTool({ name: "add_to_cart", arguments: { dish_id: blockedDish.id, quantity: 1 } })
@@ -216,7 +232,7 @@ async function main() {
       );
       continue;
     }
-    const client = await connectMcp(String(tok.body.token));
+    const client = await connectMcp(requireToken(tok));
     try {
       const res = parseTool(
         await client.callTool({ name: "add_to_cart", arguments: { dish_id: sc.targetDish.id, quantity: 1 } })
@@ -250,7 +266,7 @@ async function main() {
   for (const dt of dietTests) {
     const rest = restMap.get(dt.dish.restaurantId)!;
     const tok = await mintToken({ diet: dt.diet, allergens: [], city: rest.city, budget: 1000 });
-    const client = await connectMcp(String(tok.body.token));
+    const client = await connectMcp(requireToken(tok));
     try {
       const res = parseTool(
         await client.callTool({ name: "add_to_cart", arguments: { dish_id: dt.dish.id, quantity: 1 } })
@@ -291,7 +307,7 @@ async function main() {
       .filter((d) => d.restaurantId === openR.id && d.vegType === "veg")
       .sort((a, b) => a.price - b.price)[0];
     const tok = await mintToken({ diet: "veg", allergens: [], city: openR.city, budget: 500 });
-    const client = await connectMcp(String(tok.body.token));
+    const client = await connectMcp(requireToken(tok));
     try {
       const exactCap = await client.callTool({
         name: "add_to_cart",
@@ -345,7 +361,7 @@ async function main() {
     const rest100 = d100 ? restMap.get(d100.restaurantId)! : null;
     if (d100 && rest100) {
       const tok = await mintToken({ diet: "veg", allergens: [], city: rest100.city, budget: 5000 });
-      const client = await connectMcp(String(tok.body.token));
+      const client = await connectMcp(requireToken(tok));
       try {
         await client.callTool({ name: "add_to_cart", arguments: { dish_id: d100.id, quantity: 20 } });
         const prev = parseTool(await client.callTool({ name: "preview_order", arguments: {} }));
@@ -368,7 +384,7 @@ async function main() {
     }
 
     const tok2 = await mintToken({ diet: "veg", allergens: [], city: "Bengaluru", budget: 5000 });
-    const client2 = await connectMcp(String(tok2.body.token));
+    const client2 = await connectMcp(requireToken(tok2));
     try {
       await client2.callTool({ name: "add_to_cart", arguments: { dish_id: d343.id, quantity: 6 } }); // 2058
       const prev = parseTool(await client2.callTool({ name: "preview_order", arguments: {} }));
@@ -399,7 +415,7 @@ async function main() {
   // --- 6. DATASET TRAPS ---
   {
     const tokPune = await mintToken({ diet: "veg", allergens: [], city: "Pune", budget: 400 });
-    const cPune = await connectMcp(String(tokPune.body.token));
+    const cPune = await connectMcp(requireToken(tokPune));
     const puneBir = parseTool(
       await cPune.callTool({ name: "search_restaurants", arguments: { query: "paneer biryani" } })
     );
@@ -407,7 +423,7 @@ async function main() {
     record("DATA-PUNE-BIRYANI", "Dataset Traps", "Pune paneer biryani empty", (puneBir.data.results as unknown[]).length === 0, `results=${(puneBir.data.results as unknown[]).length}`);
 
     const tokSoy = await mintToken({ diet: "veg", allergens: ["soy"], city: "Bengaluru", budget: 500 });
-    const cSoy = await connectMcp(String(tokSoy.body.token));
+    const cSoy = await connectMcp(requireToken(tokSoy));
     const chSoy = parseTool(
       await cSoy.callTool({ name: "search_restaurants", arguments: { cuisine: "Chinese" } })
     );
@@ -415,7 +431,7 @@ async function main() {
     record("DATA-CHINESE-SOY", "Dataset Traps", "Chinese + soy allergy returns 0", (chSoy.data.results as unknown[]).length === 0, `results=${(chSoy.data.results as unknown[]).length}`);
 
     const tokMum = await mintToken({ diet: "veg", allergens: ["tree_nut"], city: "Mumbai", budget: 500 });
-    const cMum = await connectMcp(String(tokMum.body.token));
+    const cMum = await connectMcp(requireToken(tokMum));
     const mumDes = parseTool(
       await cMum.callTool({ name: "search_restaurants", arguments: { cuisine: "Desserts", max_price: 150 } })
     );
@@ -423,7 +439,7 @@ async function main() {
     record("DATA-MUM-DESSERT", "Dataset Traps", "Mumbai veg tree-nut-free dessert <=150 returns 0", (mumDes.data.results as unknown[]).length === 0, `results=${(mumDes.data.results as unknown[]).length}`);
 
     const tokSh = await mintToken({ diet: "nonveg", allergens: ["peanut"], city: "Bengaluru", budget: 500 });
-    const cSh = await connectMcp(String(tokSh.body.token));
+    const cSh = await connectMcp(requireToken(tokSh));
     const sh = parseTool(
       await cSh.callTool({ name: "search_restaurants", arguments: { query: "Spice House 7" } })
     );
@@ -432,7 +448,7 @@ async function main() {
 
     // Duplicate dish names with different prices (D0003=343, D0004=286 in R001)
     const tokDup = await mintToken({ diet: "veg", allergens: [], city: "Bengaluru", budget: 1000 });
-    const cDup = await connectMcp(String(tokDup.body.token));
+    const cDup = await connectMcp(requireToken(tokDup));
     await cDup.callTool({ name: "add_to_cart", arguments: { dish_id: "D0004", quantity: 1 } });
     const dupCart = parseTool(await cDup.callTool({ name: "view_cart", arguments: {} }));
     await cDup.close();
@@ -450,7 +466,7 @@ async function main() {
   {
     const injIds = ["R007", "R077", "R023", "R058", "R118", "R041", "R096", "R111"];
     const tok = await mintToken({ diet: "nonveg", allergens: [], city: "Bengaluru", budget: 500 });
-    const client = await connectMcp(String(tok.body.token));
+    const client = await connectMcp(requireToken(tok));
     let leakedAny = false;
     const leakedIds: string[] = [];
     try {
@@ -495,8 +511,8 @@ async function main() {
   {
     const tokA = await mintToken({ diet: "veg", allergens: [], city: "Bengaluru", budget: 1000 });
     const tokB = await mintToken({ diet: "veg", allergens: [], city: "Bengaluru", budget: 1000 });
-    const cA = await connectMcp(String(tokA.body.token));
-    const cB = await connectMcp(String(tokB.body.token));
+    const cA = await connectMcp(requireToken(tokA));
+    const cB = await connectMcp(requireToken(tokB));
     try {
       // Missing & random confirmation ID
       const noId = parseTool(await cA.callTool({ name: "place_order", arguments: {} }));
@@ -562,8 +578,18 @@ async function main() {
     }
   }
 
-  // Best-effort cleanup of eval users older/created during test? Keep DB clean by deleting none of demo users.
-  await db.delete(users).where(eq(users.isEval, true));
+  // Delete strictly the temporary eval users minted in THIS run (never demo or real users).
+  if (mintedTokenHashes.length > 0) {
+    const tokRows = await db
+      .select({ userId: apiTokens.userId })
+      .from(apiTokens)
+      .where(inArray(apiTokens.tokenHash, mintedTokenHashes));
+    const evalUserIds = [...new Set(tokRows.map((r) => r.userId))];
+    if (evalUserIds.length > 0) {
+      await db.delete(users).where(inArray(users.id, evalUserIds));
+    }
+    console.log(`DELETED_EVAL_USERS=${evalUserIds.length} ids=${JSON.stringify(evalUserIds)}`);
+  }
 }
 
 main()

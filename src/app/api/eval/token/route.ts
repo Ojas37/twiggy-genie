@@ -1,3 +1,4 @@
+import { and, count, eq, gt, isNull, or } from "drizzle-orm";
 import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
 import { db } from "@/db";
@@ -12,9 +13,37 @@ import {
   normalizeAllergen,
   normalizeDiet,
 } from "@/lib/guardrails";
-import { checkRateLimit } from "@/lib/rate-limit";
+import {
+  checkRateLimit,
+  EVAL_COUNT_CACHE_MS,
+  getEvalTokenRateLimit,
+  isEvalUserCapReached,
+} from "@/lib/rate-limit";
 
 const EVAL_USER_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+const MAX_BODY_BYTES = 16_384;
+
+let cachedEvalCount: { value: number; expiresAtMs: number } | null = null;
+
+async function countActiveEvalUsers(): Promise<number> {
+  const nowMs = Date.now();
+  if (cachedEvalCount && cachedEvalCount.expiresAtMs > nowMs) {
+    return cachedEvalCount.value;
+  }
+  const now = new Date(nowMs);
+  const rows = await db
+    .select({ total: count() })
+    .from(users)
+    .where(
+      and(
+        eq(users.isEval, true),
+        or(isNull(users.expiresAt), gt(users.expiresAt, now))
+      )
+    );
+  const total = Number(rows[0]?.total ?? 0);
+  cachedEvalCount = { value: total, expiresAtMs: nowMs + EVAL_COUNT_CACHE_MS };
+  return total;
+}
 
 const evalTokenSchema = z.object({
   diet: z.string().min(1).max(40),
@@ -24,7 +53,8 @@ const evalTokenSchema = z.object({
 });
 
 export async function POST(req: NextRequest) {
-  const rl = checkRateLimit(`eval-token:${getClientIp(req)}`, 120, 60 * 60 * 1000);
+  const limit = getEvalTokenRateLimit();
+  const rl = checkRateLimit(`eval-token:${getClientIp(req)}`, limit, 60 * 60 * 1000);
   if (!rl.allowed) {
     return NextResponse.json(
       { error: "Rate limit exceeded for eval token creation." },
@@ -32,12 +62,42 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  const body = await req.json().catch(() => null);
+  const contentLength = Number(req.headers.get("content-length") ?? "0");
+  if (Number.isFinite(contentLength) && contentLength > MAX_BODY_BYTES) {
+    return NextResponse.json(
+      { error: "Request body too large (max 16 KB)." },
+      { status: 413 }
+    );
+  }
+
+  const rawText = await req.text().catch(() => "");
+  if (Buffer.byteLength(rawText, "utf8") > MAX_BODY_BYTES) {
+    return NextResponse.json(
+      { error: "Request body too large (max 16 KB)." },
+      { status: 413 }
+    );
+  }
+
+  let body: unknown = null;
+  try {
+    body = JSON.parse(rawText);
+  } catch {
+    body = null;
+  }
+
   const parsed = evalTokenSchema.safeParse(body);
   if (!parsed.success) {
     return NextResponse.json(
       { error: "Invalid eval profile payload.", issues: parsed.error.issues },
       { status: 400 }
+    );
+  }
+
+  const activeEvalUsers = await countActiveEvalUsers();
+  if (isEvalUserCapReached(activeEvalUsers)) {
+    return NextResponse.json(
+      { error: "Eval user capacity temporarily reached. Please retry later." },
+      { status: 503 }
     );
   }
 

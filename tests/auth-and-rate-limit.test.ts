@@ -8,7 +8,14 @@ import {
   verifySessionPayload,
   verifySessionValue,
 } from "../src/lib/auth";
-import { checkRateLimit, resetRateLimits } from "../src/lib/rate-limit";
+import {
+  checkRateLimit,
+  DEFAULT_EVAL_TOKEN_RATE_LIMIT,
+  getEvalTokenRateLimit,
+  isEvalUserCapReached,
+  MAX_ACTIVE_EVAL_USERS,
+  resetRateLimits,
+} from "../src/lib/rate-limit";
 import {
   acquireMemoryChatLock,
   CHAT_LOCK_TIMEOUT_MS,
@@ -103,6 +110,21 @@ describe("rate limiter", () => {
     expect(blocked.allowed).toBe(false);
     expect(blocked.retryAfterSeconds).toBe(1);
     expect(checkRateLimit("k", 2, 1000, 1001).allowed).toBe(true);
+  });
+
+  it("defaults /api/eval/token limit to 600/hr and parses valid overrides safely", () => {
+    expect(DEFAULT_EVAL_TOKEN_RATE_LIMIT).toBe(600);
+    expect(getEvalTokenRateLimit("")).toBe(600);
+    expect(getEvalTokenRateLimit("250")).toBe(250);
+    expect(getEvalTokenRateLimit("0")).toBe(600);
+    expect(getEvalTokenRateLimit("-10")).toBe(600);
+    expect(getEvalTokenRateLimit("abc")).toBe(600);
+  });
+
+  it("triggers eval-user safety valve only above 5000 active eval users", () => {
+    expect(MAX_ACTIVE_EVAL_USERS).toBe(5000);
+    expect(isEvalUserCapReached(5000)).toBe(false);
+    expect(isEvalUserCapReached(5001)).toBe(true);
   });
 });
 

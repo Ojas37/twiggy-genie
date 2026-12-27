@@ -64,7 +64,7 @@ curl -X POST http://localhost:3000/api/eval/token \
 # -> {"token":"twg_..."}
 ```
 
-(Or create and revoke tokens on the **Settings** tab after signing in. Common allergen aliases such as `peanuts`, `groundnut`, `nuts`, `milk`, `prawn`, `wheat`, `soya`, and `eggs` map to canonical names; city and diet aliases such as `Bombay`, `Bangalore`, `vegetarian`, and `non-veg` are accepted. Unknown non-empty allergen strings on `/api/eval/token` are preserved safely in lowercase rather than returning `400`; empty strings or non-arrays return `400`. Rate-limit note: `src/lib/rate-limit.ts` allows `120/hr/IP` in-memory per serverless instance—verified `60/60` `200` in `11.7 s` on live—while hard business limits like the 10-participant/40-item group caps, 60 s chat lock, and email quotas are DB-backed.)
+(Or create and revoke tokens on the **Settings** tab after signing in. Common allergen aliases such as `peanuts`, `groundnut`, `nuts`, `milk`, `prawn`, `wheat`, `soya`, and `eggs` map to canonical names; city and diet aliases such as `Bombay`, `Bangalore`, `vegetarian`, and `non-veg` are accepted. Unknown non-empty allergen strings on `/api/eval/token` are preserved safely in lowercase rather than returning `400`; empty strings or non-arrays return `400`. Rate-limit note: `src/lib/rate-limit.ts` allows **`600/hr/IP`** in-memory per serverless instance (configurable via `EVAL_TOKEN_RATE_LIMIT_PER_HOUR`), with a 60 s cached **`503` safety valve** if more than `5,000` active non-expired eval users exist; verified `60/60` `200` in `11.7 s` on live. Hard business limits (10-participant/40-item group caps, 60 s chat lock, email quotas) are DB-backed.)
 
 ### 2. Connect
 

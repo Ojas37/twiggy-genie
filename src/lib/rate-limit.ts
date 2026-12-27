@@ -39,6 +39,24 @@ export function checkRateLimit(
   };
 }
 
+export const DEFAULT_EVAL_TOKEN_RATE_LIMIT = 600;
+export const MAX_ACTIVE_EVAL_USERS = 5000;
+export const EVAL_COUNT_CACHE_MS = 60_000;
+
+export function getEvalTokenRateLimit(raw?: string): number {
+  const value = raw ?? process.env.EVAL_TOKEN_RATE_LIMIT_PER_HOUR;
+  if (!value || !value.trim()) return DEFAULT_EVAL_TOKEN_RATE_LIMIT;
+  const parsed = Number.parseInt(value.trim(), 10);
+  if (!Number.isFinite(parsed) || parsed < 1) {
+    return DEFAULT_EVAL_TOKEN_RATE_LIMIT;
+  }
+  return parsed;
+}
+
+export function isEvalUserCapReached(activeCount: number): boolean {
+  return activeCount > MAX_ACTIVE_EVAL_USERS;
+}
+
 export function resetRateLimits(): void {
   buckets.clear();
 }

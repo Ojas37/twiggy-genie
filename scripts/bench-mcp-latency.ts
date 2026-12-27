@@ -61,7 +61,10 @@ async function main() {
   if (!tokenRes.ok) {
     throw new Error(`eval/token failed: ${tokenRes.status} ${await tokenRes.text()}`);
   }
-  const { token } = (await tokenRes.json()) as { token: string };
+  const { token } = (await tokenRes.json()) as { token?: string };
+  if (typeof token !== "string" || token.length < 10) {
+    throw new Error(`eval/token missing token field: ${JSON.stringify({ token })}`);
+  }
 
   const transport = new StreamableHTTPClientTransport(new URL(`${BASE}/mcp`), {
     requestInit: {
