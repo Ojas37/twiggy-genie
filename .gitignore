@@ -21,3 +21,4 @@ backups/
 
 # Local agent instructions (keep locally, not on GitHub)
 CLAUDE.md
+docs/WALKTHROUGH.md

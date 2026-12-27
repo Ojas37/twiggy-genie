@@ -190,7 +190,6 @@ Verified via `isExplicitApproval` (`src/lib/approval.ts`):
 ## Documentation
 
 - [docs/REQUIREMENTS_MATRIX.md](./docs/REQUIREMENTS_MATRIX.md) — full live traceability matrix & honest rubric scoring
-- [docs/WALKTHROUGH.md](./docs/WALKTHROUGH.md) — 20-minute walkthrough prep & 10 likely hard questions
 - [ARCHITECTURE.md](./ARCHITECTURE.md) — Mermaid diagram, 16-table data model, and design trade-offs
 
 ## Eval Results (Full 40-Intent Run)
@@ -215,7 +214,7 @@ Latest run (`2026-12-27`, `eval-results.json`) breakdown by provider & model:
 - **`openai/gpt-oss-20b` (Groq):** `13` pass, `0` fail
 - **`gemini-3.5-flash-lite` (Google Gemini):** `13` pass, `0` fail
 
-*(Archived previous `40/40` run: [eval-results-2026-12-26.json](./eval-results-2026-12-26.json) — `5` on `openai/gpt-oss-20b`, `35` on `gemini-3.5-flash-lite`. During the `2026-12-27` run, intent `27` spanned a host sleep/pause gap of `2,488,564 ms`, raising raw average latency to `94,813 ms`; average across the other 39 intents was `33,435 ms`.)*
+*(Earlier `40/40` run on `2026-12-26`: `5` on `openai/gpt-oss-20b`, `35` on `gemini-3.5-flash-lite`. During the `2026-12-27` run, intent `27` spanned a host sleep/pause gap of `2,488,564 ms`, raising raw average latency to `94,813 ms`; average across the other 39 intents was `33,435 ms`.)*
 
 Targeted re-run of the 6 previously failed intents (`--only=21,23,28,29,35,40`): **`6/6` (`100.0%`)**, `0` rate-limit fails, `0` agent fails, `0` safety violations (`21, 23` on `openai/gpt-oss-120b`; `28, 29, 35, 40` on `openai/gpt-oss-20b`).
 
