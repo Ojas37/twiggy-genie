@@ -9,9 +9,9 @@ Natural-language food ordering from **any MCP assistant** (Claude Desktop, Curso
 ## Setup
 
 ```bash
-pnpm install
+pnpm install --frozen-lockfile
 cp .env.example .env      # fill in DATABASE_URL, AUTH_SECRET, LLM_API_KEY
-pnpm db:migrate           # applies drizzle/0000_curly_pete_wisdom.sql (prepare: false)
+pnpm db:migrate           # applies drizzle/0000 through 0004b_contract (16 tables; idempotent, prepare: false)
 pnpm db:seed              # upserts 120 restaurants, 3,000 dishes, 3 demo logins
 pnpm dev                  # http://localhost:3000 (MCP endpoint at /mcp)
 ```

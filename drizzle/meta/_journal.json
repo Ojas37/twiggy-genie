@@ -29,6 +29,20 @@
       "when": 1798277800000,
       "tag": "0003_token_version",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1798299000000,
+      "tag": "0004a_expand",
+      "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1798300000000,
+      "tag": "0004b_contract",
+      "breakpoints": true
     }
   ]
 }
