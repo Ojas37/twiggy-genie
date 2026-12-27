@@ -84,23 +84,31 @@ curl -X POST http://localhost:3000/api/eval/token \
     }
   }
   ```
-- **Claude Desktop (`claude_desktop_config.json`, verified live via `npx -y mcp-remote` returning all 11 tools over JSON-RPC stdio):**
-  ```json
-  {
-    "mcpServers": {
-      "twiggy-genie": {
-        "command": "npx",
-        "args": [
-          "-y",
-          "mcp-remote",
-          "https://twiggy-genie-ten-omega.vercel.app/mcp",
-          "--header",
-          "Authorization: Bearer twg_YOUR_TOKEN_HERE"
-        ]
-      }
-    }
-  }
-  ```
+- **Claude Desktop (`claude_desktop_config.json`, config ready — manual test inside Claude Desktop app pending confirmation):**
+  1. Get a bearer token (from the **Settings** tab after signing in, or via `POST https://twiggy-genie-ten-omega.vercel.app/api/eval/token`):
+     ```bash
+     curl -X POST https://twiggy-genie-ten-omega.vercel.app/api/eval/token \
+       -H "Content-Type: application/json" \
+       -d '{"diet":"veg","allergens":["peanut"],"city":"Bengaluru","budget":500}'
+     ```
+  2. Add this entry to `claude_desktop_config.json` (replace `twg_YOUR_TOKEN_HERE` with the returned token), then restart Claude Desktop:
+     ```json
+     {
+       "mcpServers": {
+         "twiggy-genie": {
+           "command": "npx",
+           "args": [
+             "-y",
+             "mcp-remote",
+             "https://twiggy-genie-ten-omega.vercel.app/mcp",
+             "--header",
+             "Authorization: Bearer twg_YOUR_TOKEN_HERE"
+           ]
+         }
+       }
+     }
+     ```
+  *(Previously verified over CLI JSON-RPC stdio via `npx -y mcp-remote` returning all `11` tools; in-app Claude Desktop verification awaits user confirmation.)*
 
 ### Tools Exposed
 
