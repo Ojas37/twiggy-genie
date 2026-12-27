@@ -21,7 +21,7 @@ pnpm dev                  # http://localhost:3000 (MCP endpoint at /mcp)
 ```bash
 pnpm typecheck                                  # tsc --noEmit
 pnpm lint                                       # eslint .
-pnpm test                                       # vitest run (82 unit tests)
+pnpm test                                       # vitest run (84 unit tests)
 pnpm build                                      # next build
 pnpm exec tsx scripts/test-integration.ts       # live Supabase 10-suite test
 pnpm smoke:mcp                                  # live /mcp test via official SDK client
@@ -183,7 +183,7 @@ Verified via `isExplicitApproval` (`src/lib/approval.ts`):
 
 - [docs/REQUIREMENTS_MATRIX.md](./docs/REQUIREMENTS_MATRIX.md) — full live traceability matrix & honest rubric scoring
 - [docs/WALKTHROUGH.md](./docs/WALKTHROUGH.md) — 20-minute walkthrough prep & 10 likely hard questions
-- [ARCHITECTURE.md](./ARCHITECTURE.md) — Mermaid diagram, 13-table data model, and design trade-offs
+- [ARCHITECTURE.md](./ARCHITECTURE.md) — Mermaid diagram, 16-table data model, and design trade-offs
 
 ## Eval Results (Full 40-Intent Run)
 
@@ -225,7 +225,7 @@ All 6 failures in the earlier run (`IDs 21, 23, 28, 29, 35, 40`) were **`RATE_LI
 
 ### Real Bugs Caught & Fixed (for Walkthrough)
 
-1. **Allergen alias bypass (`8177b73`):** Hostile Phase 1 test (`scripts/judge-sim.ts`) showed `"peanuts"`, `"groundnut"`, `"nuts"`, `"tree nuts"`, `"treenut"`, `"milk"`, `"prawn"`, and `"wheat"` bypassed blocking and `"xyz_unknown"` returned `HTTP 200`. Added `CANONICAL_ALLERGENS`, `ALLERGEN_ALIASES`, `normalizeAllergen()`, and `parseAllergenList()` across guardrails, `/api/eval/token`, signup, profile, and `commerce.ts` + regression tests.
+1. **Allergen alias bypass (`8177b73`, refined in `82cfe5d`):** Hostile Phase 1 test (`scripts/judge-sim.ts`) showed `"peanuts"`, `"groundnut"`, `"nuts"`, `"tree nuts"`, `"treenut"`, `"milk"`, `"prawn"`, and `"wheat"` bypassed blocking. Added `CANONICAL_ALLERGENS`, `ALLERGEN_ALIASES`, `normalizeAllergen()`, and `parseAllergenList()` across guardrails, `/api/eval/token`, signup, profile, and `commerce.ts` + regression tests. On `/api/eval/token`, unknown non-empty allergen strings are intentionally preserved safely in lowercase (never returning `400`), while empty strings or non-arrays return `400`.
 2. **20 parallel `place_order` pooler timeout (`2e58745`, `8d180f5`):** `postgres@4.3.0` + Supabase Transaction Pooler (`6543`) threw `CONNECTION_CLOSED`/`ECONNRESET` and `statement timeout (57014)` under 20 concurrent transactions. Fixed with a bounded `globalThis` pooler singleton (`max: 5`), `/mcp` transient retry + clean `503`, pre-tx idempotent replay check, and pinning `postgres@^3.4.5`. Re-verified: 20 parallel `place_order` calls over live `/mcp` returned `dbOrders: 1, dbOutbox: 1, uniqueIds: 1, errCount: 0`.
 3. **Intent 2 Groq strict schema rejection (`4582423`):** `openai/gpt-oss-120b` sent `null` for optional Zod fields (`cuisine: null`). Switched optional tool args to `.nullish()` + `stripNulls()` — Intent 2 moved **FAIL → PASS**.
 4. **Removed Groq model (`4582423`):** `llama-3.3-70b-versatile` returned *"does not exist"* on Groq in Dec 2026; switched to `openai/gpt-oss-120b` + `qwen/qwen3.8-27b` fallback.
