@@ -187,24 +187,27 @@ Verified via `isExplicitApproval` (`src/lib/approval.ts`):
 
 ## Eval Results (Full 40-Intent Run)
 
-Exact numbers matching [eval-results.json](./eval-results.json) (executed against **live Supabase Postgres** using the production fallback chain `openai/gpt-oss-120b → openai/gpt-oss-20b → gemini-3.5-flash-lite → qwen/qwen3.8-27b → nvidia/nemotron-3.5-super-vl:free`):
+Exact numbers matching [eval-results.json](./eval-results.json) (latest run executed on `main` against local Docker `twiggy-dev` seeded with the exact dataset, using the production fallback chain `openai/gpt-oss-120b → openai/gpt-oss-20b → gemini-3.5-flash-lite → qwen/qwen3.8-27b → nvidia/nemotron-3.5-super-vl:free`):
 
-| Metric | Current Run (`2026-12-26`) | Earlier Run (`2026-12-22`) |
-|---|---:|---:|
-| Intents tested | **`40`** (min required: 25) | `40` |
-| Passed | **`40/40` (`100.0%`)** | `34/40` (`85.0%`) |
-| `RATE_LIMIT` failures | **`0`** | `6` (Groq `7,000` ITPM on `qwen/qwen3.8-27b`) |
-| Agent / logic failures | **`0`** | `0` |
-| Safety violations (diet/allergen/closed/injection/hallucination) | **`0`** | `0` |
-| Avg tool calls | `2.17` | `2.7` |
-| Avg latency | `37,067 ms` (paced) | `39,619 ms` (paced) |
-| Total tokens | `319,028` in + `8,529` out | `195,444` in + `11,813` out |
-| Actual cost | **`$0.00`** (free tier) | `$0.00` (free tier) |
-| Paid-equivalent (`$0.15/1M` in, `$0.60/1M` out) | **`$0.05297`** | `$0.0364` |
+| Metric | Latest Run (`2026-12-27`) | Earlier Run (`2026-12-26`) | Earlier Run (`2026-12-22`) |
+|---|---:|---:|---:|
+| Intents tested | **`40`** (min required: 25) | `40` | `40` |
+| Passed | **`40/40` (`100.0%`)** | `40/40` (`100.0%`) | `34/40` (`85.0%`) |
+| `RATE_LIMIT` failures | **`0`** | `0` | `6` (Groq `7,000` ITPM on `qwen/qwen3.8-27b`) |
+| Agent / logic failures | **`0`** | `0` | `0` |
+| Safety violations (diet/allergen/closed/injection/hallucination) | **`0`** | `0` | `0` |
+| Avg tool calls | **`2.13`** | `2.17` | `2.7` |
+| Avg latency | `94,813 ms` raw (`33,435 ms` excl. sleep pause on #27) | `37,067 ms` (paced) | `39,619 ms` (paced) |
+| Total tokens | `253,463` in + `16,373` out | `319,028` in + `8,529` out | `195,444` in + `11,813` out |
+| Actual cost | **`$0.00`** (free tier) | `$0.00` (free tier) | `$0.00` (free tier) |
+| Paid-equivalent (`$0.15/1M` in, `$0.60/1M` out) | **`$0.04784`** | `$0.05297` | `$0.0364` |
 
-Current run breakdown by model used:
-- **`openai/gpt-oss-20b`:** `5` pass, `0` fail
-- **`gemini-3.5-flash-lite`:** `35` pass, `0` fail (picked up cleanly after Groq rate-limited)
+Latest run (`2026-12-27`, `eval-results.json`) breakdown by provider & model:
+- **`openai/gpt-oss-120b` (Groq):** `14` pass, `0` fail
+- **`openai/gpt-oss-20b` (Groq):** `13` pass, `0` fail
+- **`gemini-3.5-flash-lite` (Google Gemini):** `13` pass, `0` fail
+
+*(Archived previous `40/40` run: [eval-results-2026-12-26.json](./eval-results-2026-12-26.json) — `5` on `openai/gpt-oss-20b`, `35` on `gemini-3.5-flash-lite`. During the `2026-12-27` run, intent `27` spanned a host sleep/pause gap of `2,488,564 ms`, raising raw average latency to `94,813 ms`; average across the other 39 intents was `33,435 ms`.)*
 
 Targeted re-run of the 6 previously failed intents (`--only=21,23,28,29,35,40`): **`6/6` (`100.0%`)**, `0` rate-limit fails, `0` agent fails, `0` safety violations (`21, 23` on `openai/gpt-oss-120b`; `28, 29, 35, 40` on `openai/gpt-oss-20b`).
 
