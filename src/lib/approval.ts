@@ -6,55 +6,123 @@ export interface PendingPreview {
   created_at: string;
 }
 
-const CANCEL_OR_EDIT_PATTERNS = [
-  /\bno\b/i,
-  /\bnope\b/i,
-  /\bnah\b/i,
-  /\bdon'?t\b/i,
-  /\bdo not\b/i,
-  /\bwait\b/i,
-  /\bcancel\b/i,
-  /\bstop\b/i,
-  /\bhold on\b/i,
-  /\bchange\b/i,
-  /\bswap\b/i,
-  /\breplace\b/i,
-  /\bremove\b/i,
-  /\bdelete\b/i,
-  /\bmake it\b/i,
-  /\badd\b/i,
-  /\binstead\b/i,
-  /\bactually\b/i,
-  /\bbut\b/i,
-  /\?/,
-];
+const DISALLOWED_APPROVAL_RE =
+  /\?|\d|\b(no|nope|nah|not|don'?t|do\s+not|wait|ruk|jao|cancel|stop|hold|change|swap|replace|remove|delete|make|add|instead|actually|but|par|lekin|aur|badal|hata|kam|zyada|jyada|nahi|mat|why|what|how|when|where|who|ek|teen|char|paanch|one|two|three|four|five|six|seven|eight|nine|ten|double|triple|half|plate|plates|piece|pieces|spicy|mild|less|more|extra|without)\b/i;
 
-const YES_PATTERNS = [
-  /\byes\b/i,
-  /\byeah\b/i,
-  /\byep\b/i,
-  /\byup\b/i,
-  /\bconfirm\b/i,
-  /\bproceed\b/i,
-  /\bgo ahead\b/i,
-  /\bplace (the |my )?order\b/i,
-  /\bplace it\b/i,
-  /\border it\b/i,
-  /\bbook it\b/i,
-  /\bdo it\b/i,
-  /\bapproved?\b/i,
-  /\bhaan\b/i,
-  /\bha\b/i,
-  /\bkar do\b/i,
-  /\btheek hai\b/i,
-  /^(ok|okay|sure|fine|sounds good|looks good)[.!\s]*$/i,
-];
+const EXACT_APPROVAL_PHRASES = new Set([
+  "y",
+  "yes",
+  "yes please",
+  "yes pls",
+  "yeah",
+  "yeah please",
+  "yep",
+  "yup",
+  "ok",
+  "okay",
+  "ok please",
+  "ok confirm",
+  "ok place it",
+  "ok place the order",
+  "ok go ahead",
+  "okay confirm",
+  "okay place it",
+  "okay place the order",
+  "okay go ahead",
+  "sure",
+  "sure go ahead",
+  "sure place it",
+  "fine",
+  "approve",
+  "approved",
+  "confirm",
+  "confirmed",
+  "confirm it",
+  "confirm order",
+  "confirm the order",
+  "confirm my order",
+  "confirm please",
+  "confirm and place",
+  "confirm and place it",
+  "confirm and place order",
+  "confirm and place the order",
+  "confirm and place my order",
+  "proceed",
+  "please proceed",
+  "go ahead",
+  "yes go ahead",
+  "go ahead and place it",
+  "go ahead place it",
+  "go ahead confirm",
+  "place it",
+  "yes place it",
+  "please place it",
+  "place order",
+  "place the order",
+  "place my order",
+  "yes place the order",
+  "yes place my order",
+  "yes confirm",
+  "yes confirmed",
+  "yes confirm it",
+  "yes confirm the order",
+  "yes proceed",
+  "yes do it",
+  "yes book it",
+  "yes order it",
+  "order it",
+  "book it",
+  "do it",
+  "sounds good",
+  "looks good",
+  "please confirm",
+  "please place the order",
+  "please place my order",
+  "haan",
+  "ha",
+  "haa",
+  "haan ji",
+  "ji haan",
+  "theek hai",
+  "thik hai",
+  "haan theek hai",
+  "kar do",
+  "kardo",
+  "order kar do",
+  "confirm kar do",
+  "place kar do",
+  "haan kar do",
+  "haan kardo",
+  "ha kar do",
+  "haa kar do",
+  "haan order kar do",
+  "ha order kar do",
+  "haan confirm",
+  "haan confirm kar do",
+  "ha confirm kar do",
+  "theek hai kar do",
+  "thik hai kar do",
+  "ok kar do",
+  "okay kar do",
+  "yes kar do",
+]);
 
 export function isExplicitApproval(message: string): boolean {
   const trimmed = message.trim();
   if (!trimmed) return false;
-  if (CANCEL_OR_EDIT_PATTERNS.some((re) => re.test(trimmed))) return false;
-  return YES_PATTERNS.some((re) => re.test(trimmed));
+  if (DISALLOWED_APPROVAL_RE.test(trimmed)) return false;
+
+  const normalized = trimmed
+    .toLowerCase()
+    .replace(/[.,!;:()'"—–-]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (!normalized) return false;
+
+  const words = normalized.split(" ");
+  if (words.length > 6) return false;
+
+  return EXACT_APPROVAL_PHRASES.has(normalized);
 }
 
 export type ApprovalGateDecision =

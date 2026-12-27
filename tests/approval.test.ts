@@ -27,20 +27,66 @@ const highValuePreview: PendingPreview = {
 };
 
 describe("isExplicitApproval", () => {
-  it("accepts clear yes / confirm phrases including Hinglish", () => {
-    expect(isExplicitApproval("yes")).toBe(true);
-    expect(isExplicitApproval("Yes, go ahead!")).toBe(true);
-    expect(isExplicitApproval("confirm and place the order")).toBe(true);
-    expect(isExplicitApproval("haan kar do")).toBe(true);
-    expect(isExplicitApproval("ok")).toBe(true);
+  const approvals = [
+    "yes",
+    "y",
+    "ok",
+    "okay",
+    "confirm",
+    "confirmed",
+    "place it",
+    "place the order",
+    "go ahead",
+    "Yes, go ahead!",
+    "confirm and place the order",
+    "haan",
+    "haan kar do",
+    "ha kar do",
+    "ha order kar do",
+    "haan confirm",
+    "theek hai",
+    "kar do",
+    "yes please",
+    "yes, place it",
+    "ok, confirm",
+    "sounds good!",
+  ];
+
+  const nonApprovals = [
+    "do plate paneer kar do",
+    "ek aur kar do",
+    "yes but make it two",
+    "haan par kam spicy kar do",
+    "kar do cancel",
+    "yes?",
+    "why not",
+    "nahi mat karo",
+    "add raita kar do",
+    "double kar do",
+    "no wait",
+    "yes, swap the paneer",
+    "how long will it take?",
+    "order something spicy",
+    "haan 2 kar do",
+    "ruk jao",
+    "teen naan aur daal do",
+    "paneer butter masala kar do",
+    "yes go ahead please confirm and place my order now",
+    "badal diya kya",
+    "zyada spicy kar do",
+    "haan but remove dosa",
+  ];
+
+  it("accepts all 22 short explicit approval phrases including Hinglish", () => {
+    for (const phrase of approvals) {
+      expect(isExplicitApproval(phrase), `Expected approval: ${phrase}`).toBe(true);
+    }
   });
 
-  it("rejects negations, questions, edits, and unrelated text", () => {
-    expect(isExplicitApproval("no wait")).toBe(false);
-    expect(isExplicitApproval("yes, but make it two")).toBe(false);
-    expect(isExplicitApproval("yes, swap the paneer")).toBe(false);
-    expect(isExplicitApproval("how long will it take?")).toBe(false);
-    expect(isExplicitApproval("order something spicy")).toBe(false);
+  it("rejects all 22 edits, quantities, negations, questions, and Hinglish non-approvals", () => {
+    for (const phrase of nonApprovals) {
+      expect(isExplicitApproval(phrase), `Expected rejection: ${phrase}`).toBe(false);
+    }
   });
 });
 
